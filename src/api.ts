@@ -1,0 +1,262 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { join, extname, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { Core } from './core.ts';
+import { moveToTrash, paths } from './platform.ts';
+import { swmPackFilename } from './swmpack.ts';
+import { fetchModDetails } from './workshop.ts';
+
+const WEB_DIR = join(fileURLToPath(new URL('.', import.meta.url)), '..', 'web');
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon'
+};
+
+function json(res: ServerResponse, code: number, body: unknown): void {
+  const data = JSON.stringify(body);
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(data) });
+  res.end(data);
+}
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 20 * 1024 * 1024) throw new Error('Body too large');
+    chunks.push(c);
+  }
+  if (!chunks.length) return {};
+  const text = Buffer.concat(chunks).toString('utf8');
+  try { return JSON.parse(text); } catch { return { text }; }
+}
+
+function sendStatic(res: ServerResponse, urlPath: string): void {
+  const rel = urlPath === '/' ? 'index.html' : urlPath.slice(1);
+  const file = normalize(join(WEB_DIR, rel));
+  if (!file.startsWith(normalize(WEB_DIR)) || !existsSync(file)) {
+    res.writeHead(404); res.end('not found'); return;
+  }
+  res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+  res.end(readFileSync(file));
+}
+
+export function createApi(core: Core, token: string) {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const path = url.pathname;
+
+    if (!path.startsWith('/api/')) return sendStatic(res, path);
+    if (path === '/api/ping') return json(res, 200, { ok: true, name: 'swm' });
+
+    const supplied = req.headers['x-swm-token'] ?? url.searchParams.get('swm_token');
+    if (supplied !== token) return json(res, 401, { error: 'bad session token' });
+
+    try {
+      await route(req, res, path, url);
+    } catch (e: any) {
+      json(res, 400, { error: e?.message ?? String(e) });
+    }
+  });
+
+  async function route(req: IncomingMessage, res: ServerResponse, path: string, url: URL): Promise<void> {
+    const seg = path.split('/').filter(Boolean); // ['api', ...]
+    const body = req.method === 'GET' || req.method === 'DELETE' ? {} : await readBody(req);
+
+    // /api/mods
+    if (path === '/api/mods' && req.method === 'GET') return json(res, 200, core.store.listMods().map(stripRaw));
+    if (seg[1] === 'mods' && seg[2] && req.method === 'DELETE') {
+      const mod = core.store.getMod(seg[2]);
+      if (!mod) return json(res, 404, { error: 'no such mod' });
+      core.store.removeMod(seg[2]);
+      return json(res, 200, { ok: true });
+    }
+
+    // /api/import  { url, pack_id? } — the paste bar
+    if (path === '/api/import' && req.method === 'POST') {
+      const out = await core.importRef(String(body.url ?? ''), body.pack_id ? Number(body.pack_id) : undefined, body.pack_name);
+      return json(res, 200, out.kind === 'mod' ? { ...out, mod: stripRaw(out.mod) } : out);
+    }
+
+    // /api/packs
+    if (path === '/api/packs' && req.method === 'GET') return json(res, 200, core.store.listPacks());
+    if (path === '/api/packs' && req.method === 'POST') {
+      const name = String(body.name ?? '').trim();
+      const appid = Number(body.appid);
+      if (!name || !appid) return json(res, 400, { error: 'name and appid required' });
+      return json(res, 200, core.createPack(name, appid));
+    }
+    if (path === '/api/packs/import' && req.method === 'POST') {
+      const { parseSwmPack } = await import('./swmpack.ts');
+      const sw = parseSwmPack(typeof body.text === 'string' ? body.text : JSON.stringify(body));
+      const out = await core.importSwmPack(sw);
+      return json(res, 200, out);
+    }
+
+    if (seg[1] === 'packs' && seg[2] && /^\d+$/.test(seg[2])) {
+      const packId = Number(seg[2]);
+      const sub = seg[3];
+
+      if (!sub && req.method === 'GET') return json(res, 200, core.packDetail(packId));
+      if (!sub && req.method === 'DELETE') {
+        const { pack } = core.packDetail(packId);
+        const dir = paths.instance(pack.instance_slug);
+        if (existsSync(dir)) moveToTrash(dir);
+        core.store.deletePack(packId);
+        return json(res, 200, { ok: true });
+      }
+      if (sub === 'export' && req.method === 'GET') {
+        const sw = core.exportPack(packId);
+        const data = JSON.stringify(sw, null, 2);
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-disposition': `attachment; filename="${swmPackFilename(sw.name)}"`
+        });
+        res.end(data); return;
+      }
+      if (sub === 'mods' && !seg[4] && req.method === 'POST') {
+        const mod = await ensureModInLibrary(core, String(body.url ?? body.id ?? ''));
+        core.store.addModToPack(packId, mod.id, body.pin_version ? Number(body.pin_version) : null, !!body.required);
+        return json(res, 200, core.packDetail(packId));
+      }
+      if (sub === 'mods' && seg[4] && req.method === 'DELETE') {
+        core.store.removeModFromPack(packId, seg[4]);
+        return json(res, 200, core.packDetail(packId));
+      }
+      if (sub === 'order' && req.method === 'PUT') {
+        core.store.setPackOrder(packId, (body.ids ?? []).map(String));
+        return json(res, 200, core.packDetail(packId));
+      }
+      if (sub === 'mods' && seg[4] && req.method === 'PATCH') {
+        core.store.setPackNote(packId, seg[4], body.note ?? null, body.pin_version ? Number(body.pin_version) : null);
+        return json(res, 200, core.packDetail(packId));
+      }
+    }
+
+    // /api/workshop/details {ids:[...]} — passthrough for the browse UI
+    if (path === '/api/workshop/details' && req.method === 'POST') {
+      return json(res, 200, await fetchModDetails((body.ids ?? []).map(String)));
+    }
+
+    // Workshop browse (HTML scraping of steamcommunity, anonymous)
+    if (path === '/api/browse' && req.method === 'GET') {
+      const { browseWorkshop } = await import('./browse.ts');
+      try {
+        return json(res, 200, await browseWorkshop({
+          appid: Number(url.searchParams.get('appid')) || undefined,
+          searchText: url.searchParams.get('q') || undefined,
+          sort: (url.searchParams.get('sort') as any) || 'trend',
+          page: Number(url.searchParams.get('p')) || 1,
+          trendDays: Number(url.searchParams.get('trendDays')) || undefined
+        }));
+      } catch (e: any) { return json(res, 502, { error: e?.message ?? String(e) }); }
+    }
+    if (seg[1] === 'browse' && seg[2] === 'comments' && seg[3] && req.method === 'GET') {
+      const { fetchComments } = await import('./browse.ts');
+      try { return json(res, 200, await fetchComments(seg[3], { limit: Number(url.searchParams.get('limit')) || 50 })); }
+      catch (e: any) { return json(res, 502, { error: e?.message ?? String(e) }); }
+    }
+    if (seg[1] === 'browse' && seg[2] === 'extra' && seg[3] && req.method === 'GET') {
+      const { fetchItemPageExtra } = await import('./browse.ts');
+      try { return json(res, 200, await fetchItemPageExtra(seg[3])); }
+      catch (e: any) { return json(res, 502, { error: e?.message ?? String(e) }); }
+    }
+
+    // --- status / settings / downloads / apply ---
+    if (path === '/api/status' && req.method === 'GET') {
+      const { steamRoots, steamLibraries } = await import('./steam.ts');
+      const { steamcmdPath } = await import('./download/steamcmd.ts');
+      const { gameRunning } = await import('./games/victoria3.ts');
+      return json(res, 200, {
+        steam: { roots: steamRoots(core.store), libraries: steamLibraries(core.store) },
+        steamcmd: steamcmdPath(core.store),
+        v3: core.v3(),
+        gameRunning: await gameRunning()
+      });
+    }
+    if (path === '/api/settings' && req.method === 'GET') {
+      return json(res, 200, core.store.allSettings());
+    }
+    if (path === '/api/settings' && req.method === 'POST') {
+      if (typeof body.key !== 'string' || typeof body.value !== 'string') return json(res, 400, { error: 'key and value required' });
+      core.store.setSetting(body.key, body.value);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/launcher' && req.method === 'GET') {
+      const { launcherStatus, launcherRunning } = await import('./games/v3launcher.ts');
+      try { return json(res, 200, { running: await launcherRunning(), ...launcherStatus(core.store) }); }
+      catch (e: any) { return json(res, 200, { running: false, db: null, activePlayset: null, enabledMods: 0, error: e?.message ?? String(e) }); }
+    }
+    if (seg[1] === 'packs' && seg[3] === 'prepare' && req.method === 'POST') {
+      return json(res, 200, core.preparePack(Number(seg[2])));
+    }
+    if (path === '/api/queue' && req.method === 'GET') {
+      return json(res, 200, { running: core.queue?.running ?? false, rows: core.store.queueAll(), logs: core.queue?.logs.slice(-40) ?? [] });
+    }
+    if (path === '/api/queue/run' && req.method === 'POST') {
+      if (core.queue?.running) return json(res, 409, { error: 'already running' });
+      const logs = core.queue!.logs;
+      logs.length = 0;
+      core.queue!.run(s => logs.push(s)).catch(e => logs.push('QUEUE ERROR: ' + e.message));
+      return json(res, 200, { started: true });
+    }
+    if (path === '/api/queue/clear' && req.method === 'POST') { core.store.queueClear(); return json(res, 200, { ok: true }); }
+    if (seg[1] === 'packs' && seg[3] === 'apply' && req.method === 'POST') {
+      return json(res, 200, await core.applyPack(Number(seg[2]), !!body.force));
+    }
+    if (seg[1] === 'packs' && seg[3] === 'launcher' && req.method === 'POST') {
+      return json(res, 200, await core.setPackLauncher(Number(seg[2]), body.enabled !== false));
+    }
+    if (seg[1] === 'packs' && seg[3] === 'check' && req.method === 'POST') {
+      const r = await core.checkUpdates(Number(seg[2]));
+      const queued = (body.refetch && r.updates.length) ? core.preparePack(Number(seg[2])) : undefined;
+      return json(res, 200, { ...r, queued });
+    }
+    if (seg[1] === 'packs' && seg[3] === 'readiness' && req.method === 'GET') {
+      return json(res, 200, core.packReadiness(Number(seg[2])));
+    }
+    if (path === '/api/manual' && req.method === 'POST') {
+      if (!/^https?:\/\//i.test(String(body.url ?? ''))) return json(res, 400, { error: 'url required' });
+      const mod = await core.addManual(String(body.url), String(body.title ?? ''), body.pack_id ? Number(body.pack_id) : undefined);
+      return json(res, 200, { mod });
+    }
+
+    // Tampermonkey userscript migration
+    if (path === '/api/migrate/plan' && req.method === 'POST') {
+      const { identifyExport, planMigration } = await import('./migrate.ts');
+      return json(res, 200, planMigration(identifyExport(body.export ?? body.text ?? body), Number(body.default_appid) || 529340));
+    }
+    if (path === '/api/migrate' && req.method === 'POST') {
+      const { identifyExport, planMigration, runMigration } = await import('./migrate.ts');
+      const plan = planMigration(identifyExport(body.export ?? body.text ?? body), Number(body.default_appid) || 529340);
+      const summary = await runMigration(core.store, plan, { offline: !!body.offline });
+      ensureInstanceDirs(core);
+      return json(res, 200, summary);
+    }
+
+    json(res, 404, { error: 'no such route' });
+  }
+
+  return server;
+}
+
+async function ensureModInLibrary(core: Core, ref: string): Promise<{ id: string }> {
+  const existing = core.store.getMod(ref);
+  if (existing) return existing;
+  const out = await core.importRef(ref);
+  if (out.kind !== 'mod') throw new Error('Expected a single mod link');
+  return out.mod;
+}
+
+function stripRaw<T extends { raw?: string }>(m: T): T {
+  const { raw, ...rest } = m;
+  return rest as T;
+}
+
+function ensureInstanceDirs(core: Core): void {
+  for (const p of core.store.listPacks()) {
+    mkdirSync(join(paths.instance(p.instance_slug), 'mods'), { recursive: true });
+    mkdirSync(join(paths.instance(p.instance_slug), 'state'), { recursive: true });
+  }
+}

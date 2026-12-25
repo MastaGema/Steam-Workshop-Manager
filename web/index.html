@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steam Workshop Manager</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <div class="brand">SWM<span>·</span>Workshop</div>
+  <form id="pastebar">
+    <input id="paste" type="text" placeholder="Paste a Steam Workshop mod or collection link…" spellcheck="false">
+    <select id="paste-target"><option value="">→ new pack</option></select>
+    <button type="submit">Import</button>
+  </form>
+  <div class="head-actions">
+    <button id="new-pack" class="ghost">New pack</button>
+    <label class="ghost file">Import .swmpack<input id="swmpack-file" type="file" accept=".swmpack,application/json" hidden></label>
+    <label class="ghost file">From userscript…<input id="tm-file" type="file" accept=".json,application/json" hidden></label>
+  </div>
+</header>
+
+<main>
+  <nav id="tabs">
+    <button data-tab="browse">Browse</button>
+    <button data-tab="packs" class="on">Packs</button>
+    <button data-tab="library">Library</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+
+  <section id="view-browse" hidden>
+    <div class="br-bar">
+      <input id="br-q" type="text" placeholder="Search the Victoria 3 Workshop…">
+      <select id="br-sort">
+        <option value="trend">Trending</option>
+        <option value="toprated">Top rated</option>
+        <option value="mostrecent">Newest</option>
+        <option value="lastupdated">Recently updated</option>
+        <option value="subscribed">Most subscribed</option>
+      </select>
+      <button id="br-go">Search</button>
+    </div>
+    <div id="br-grid" class="grid"></div>
+    <div class="br-pager">
+      <button id="br-prev" class="ghost">← prev</button>
+      <span id="br-pageinfo" class="dim"></span>
+      <button id="br-next" class="ghost">next →</button>
+    </div>
+
+    <div id="br-detail" hidden>
+      <div class="pack-head">
+        <button class="ghost" id="br-back">← Results</button>
+        <h1 id="br-d-title"></h1>
+        <div class="pack-actions">
+          <select id="br-d-pack"><option value="">add to pack…</option></select>
+          <a id="br-d-steam" target="_blank" class="ghost-link">On Steam ↗</a>
+        </div>
+      </div>
+      <div id="br-d-meta" class="dim"></div>
+      <div id="br-d-shots" class="shots"></div>
+      <p id="br-d-desc"></p>
+      <h3>Latest comments</h3>
+      <ul id="br-d-comments"></ul>
+    </div>
+  </section>
+
+  <section id="view-packs">
+    <h1>Your packs</h1>
+    <div id="pack-grid" class="grid"></div>
+  </section>
+
+  <section id="view-library" hidden>
+    <h1>Library</h1>
+    <table id="lib-table">
+      <thead><tr><th>Title</th><th>ID</th><th>Game</th><th>Updated</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <section id="view-settings" hidden>
+    <h1>Settings</h1>
+    <div class="set-rows">
+      <label><span>Download engine</span>
+        <select id="set-download-engine">
+          <option value="mirror">Mirror (Skymods → ModsBase) — no game ownership needed</option>
+          <option value="steamcmd">SteamCMD (needs the game in your Steam library)</option>
+        </select>
+      </label>
+      <label><span>SteamCMD path</span><input id="set-steamcmd" type="text" placeholder="auto-detect"></label>
+      <label><span>Steam root folder</span><input id="set-steamroot" type="text" placeholder="auto-detect"></label>
+      <label><span>Victoria 3 documents folder</span><input id="set-v3docs" type="text" placeholder="auto-detect"></label>
+    </div>
+    <div class="set-foot">
+      <button id="set-save">Save</button>
+      <button id="set-detect" class="ghost">Refresh detected paths</button>
+    </div>
+    <p id="set-status" class="muted"></p>
+    <div id="set-detected" class="detected"></div>
+  </section>
+
+  <section id="view-pack" hidden>
+    <div class="pack-head">
+      <button class="ghost" id="back-to-packs">← Packs</button>
+      <h1 id="pack-name"></h1>
+      <div class="pack-actions">
+        <button id="pack-queue" class="ghost">Download</button>
+        <button id="pack-check" class="ghost">Check updates</button>
+        <button id="pack-launcher-on" class="ghost">Enable in launcher</button>
+        <button id="pack-launcher-off" class="ghost">Disable in launcher</button>
+        <button id="pack-apply">Apply to Victoria 3</button>
+        <button id="pack-export">Export .swmpack</button>
+        <button id="pack-delete" class="danger ghost">Delete</button>
+      </div>
+    </div>
+    <p id="pack-missing" hidden></p>
+    <p id="pack-updates" hidden></p>
+    <div id="queue-box" hidden>
+      <div id="queue-status"></div>
+      <pre id="queue-logs"></pre>
+    </div>
+    <ol id="pack-mods"></ol>
+  </section>
+</main>
+
+<div id="toast" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

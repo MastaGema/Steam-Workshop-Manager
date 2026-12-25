@@ -1,0 +1,400 @@
+const token = location.hash.slice(1);
+const api = async (path, opts = {}) => {
+  const res = await fetch('/api' + path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', 'x-swm-token': token, ...(opts.headers || {}) }
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+};
+
+const $ = sel => document.querySelector(sel);
+const fmtDate = ts => ts ? new Date(ts * 1000).toLocaleDateString() : '—';
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+let toastTimer;
+function toast(msg, bad) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false; t.classList.toggle('bad', !!bad);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 4000);
+}
+
+let packs = [];
+let mods = [];
+
+async function refreshLists() {
+  packs = await api('/packs');
+  mods = await api('/mods');
+  const sel = $('#paste-target');
+  const keep = sel.value;
+  sel.innerHTML = '<option value="">→ new pack</option>' +
+    packs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  sel.value = keep;
+  const bsel = $('#br-d-pack');
+  const bkeep = bsel.value;
+  bsel.innerHTML = '<option value="">add to pack…</option>' +
+    packs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
+  bsel.value = bkeep;
+}
+
+function renderPacks() {
+  $('#pack-grid').innerHTML = packs.length ? packs.map(p => `
+    <div class="card" data-pack="${p.id}">
+      <div class="card-title">${esc(p.name)}</div>
+      <div class="card-meta">${p.mod_count} mod${p.mod_count === 1 ? '' : 's'} · app ${p.appid}</div>
+      <div class="card-meta dim">updated ${new Date(p.updated_at).toLocaleDateString()}</div>
+    </div>`).join('')
+    : '<p class="empty">No packs yet. Paste a Workshop link above, or create an empty pack.</p>';
+}
+
+function renderLibrary() {
+  $('#lib-table tbody').innerHTML = mods.map(m => `
+    <tr data-mod="${esc(m.id)}">
+      <td>${esc(m.title)}</td><td class="dim">${esc(m.id)}</td><td>${m.appid}</td>
+      <td>${fmtDate(m.time_updated)}</td>
+      <td class="row-actions">
+        <select class="add-to"><option value="">add to pack…</option>${packs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+        <button class="danger ghost" data-remove="${esc(m.id)}">remove</button>
+      </td>
+    </tr>`).join('') || '<tr><td colspan="5" class="empty">Nothing tracked yet.</td></tr>';
+}
+
+let currentPack = null;
+
+async function openPack(id) {
+  const detail = await api('/packs/' + id);
+  currentPack = detail;
+  $('#pack-updates').hidden = true;
+  $('#pack-name').textContent = detail.pack.name;
+  $('#pack-mods').innerHTML = detail.mods.map((m, i) => `
+    <li data-mod="${esc(m.mod_id)}">
+      <div class="mod-line">
+        <span class="pos">${i + 1}</span>
+        <a class="mod-title" target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id=${esc(m.mod_id)}">${esc(m.title)}</a>
+        ${m.pinned_version ? `<span class="badge pin">pinned ${fmtDate(m.pinned_version)}</span>` : ''}
+        ${m.source !== 'workshop' ? '<span class="badge local">local-only</span>' : ''}
+      </div>
+      <div class="mod-actions">
+        <button data-up title="Move up">↑</button><button data-down title="Move down">↓</button>
+        <button data-pin>${m.pinned_version ? 'unpin' : 'pin v'}</button>
+        <button data-note title="Edit note">note</button>
+        <button class="danger" data-rm>remove</button>
+      </div>
+    </li>`).join('') || '<li class="empty">Empty pack — add mods from the paste bar or the Library.</li>';
+  showView('pack');
+}
+
+function showView(v) {
+  $('#view-packs').hidden = v !== 'packs';
+  $('#view-library').hidden = v !== 'library';
+  $('#view-pack').hidden = v !== 'pack';
+  $('#view-browse').hidden = v !== 'browse';
+  $('#view-settings').hidden = v !== 'settings';
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === v || (v === 'pack' && b.dataset.tab === 'packs')));
+}
+
+// ---- events ----
+
+$('#tabs').addEventListener('click', e => {
+  const tab = e.target?.dataset?.tab;
+  if (!tab) return;
+  if (tab === 'packs') { refreshLists().then(renderPacks); showView('packs'); }
+  else if (tab === 'browse') { showView('browse'); if (!brItems.length) browseRun(); }
+  else if (tab === 'settings') { showView('settings'); loadSettings(); }
+  else { refreshLists().then(renderLibrary); showView('library'); }
+});
+$('#back-to-packs').onclick = () => { refreshLists().then(renderPacks); showView('packs'); };
+$('#pack-grid').addEventListener('click', e => {
+  const card = e.target.closest('[data-pack]');
+  if (card) openPack(Number(card.dataset.pack));
+});
+
+$('#pastebar').addEventListener('submit', async e => {
+  e.preventDefault();
+  const url = $('#paste').value.trim();
+  if (!url) return;
+  const packId = $('#paste-target').value;
+  try {
+    const out = await api('/import', { method: 'POST', body: JSON.stringify({ url, pack_id: packId || undefined }) });
+    $('#paste').value = '';
+    await refreshLists();
+    if (out.kind === 'mod') {
+      if (packId) { openPack(Number(packId)); toast(`Added "${out.mod.title}" to pack`); }
+      else toast(`Tracked "${out.mod.title}" — pick a pack above to add it`);
+    } else {
+      openPack(out.pack.id);
+      toast(out.kind === 'collection' ? `Collection imported → ${out.added} mods` : `Pack imported → ${out.added} mods${out.missing.length ? `, ${out.missing.length} gone` : ''}`);
+    }
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#new-pack').onclick = async () => {
+  const name = prompt('Pack name:'); if (!name) return;
+  const appid = Number(prompt('Game appid (Victoria 3 = 529340):', '529340')); if (!appid) return;
+  try { const p = await api('/packs', { method: 'POST', body: JSON.stringify({ name, appid }) }); await refreshLists(); openPack(p.id); }
+  catch (e) { toast(e.message, true); }
+};
+
+$('#swmpack-file').onchange = async e => {
+  const f = e.target.files?.[0]; if (!f) return;
+  try {
+    const out = await api('/packs/import', { method: 'POST', body: JSON.stringify({ text: await f.text() }) });
+    await refreshLists();
+    openPack(out.pack.id);
+    toast(`Imported: ${out.added} mods${out.missing.length ? ' — missing: ' + out.missing.join(', ') : ''}`, out.missing.length > 0);
+  } catch (err) { toast(err.message, true); }
+  e.target.value = '';
+};
+
+$('#pack-export').onclick = () => {
+  if (currentPack) location.href = `/api/packs/${currentPack.pack.id}/export?swm_token=${token}`;
+};
+$('#pack-queue').onclick = async () => {
+  if (!currentPack) return;
+  try {
+    const out = await api(`/packs/${currentPack.pack.id}/prepare`, { method: 'POST' });
+    let msg = `${out.adopted} adopted from Steam, ${out.queued} queued`;
+    if (out.queued > 0) { await api('/queue/run', { method: 'POST' }); msg += ' — downloading…'; }
+    toast(msg);
+    watchQueue();
+  } catch (e) { toast(e.message, true); }
+};
+$('#pack-apply').onclick = async () => {
+  if (!currentPack) return;
+  try {
+    const out = await api(`/packs/${currentPack.pack.id}/apply`, { method: 'POST', body: JSON.stringify({}) });
+    toast(`Applied ${out.count} mods to Victoria 3${out.launcher ? ' — ' + out.launcher : ''}`);
+  } catch (e) { toast(e.message, true); }
+};
+
+$('#pack-check').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-check');
+  btn.disabled = true; btn.textContent = 'Checking…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/check`, { method: 'POST', body: JSON.stringify({}) });
+    const box = $('#pack-updates');
+    if (!r.updates.length) {
+      box.hidden = true;
+      toast(`All ${r.checked} mods current`);
+    } else {
+      box.hidden = false;
+      box.innerHTML = `<b>${r.updates.length} of ${r.checked} updated on the Workshop:</b> ` +
+        r.updates.map(u => `${esc(u.title)} (${fmtDate(u.from)} → ${fmtDate(u.to)})`).join(' · ') +
+        ' — press <b>Download</b> to fetch the new versions, then <b>Apply</b>.';
+    }
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Check updates';
+};
+
+async function launcherToggle(enabled) {
+  if (!currentPack) return;
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/launcher`, { method: 'POST', body: JSON.stringify({ enabled }) });
+    toast(`${enabled ? 'Enabled' : 'Disabled'} ${r.toggled} mod(s) in playset "${r.playset}"${r.added ? ` (${r.added} newly registered)` : ''}`);
+  } catch (e) { toast(e.message, true); }
+}
+$('#pack-launcher-on').onclick = () => launcherToggle(true);
+$('#pack-launcher-off').onclick = () => launcherToggle(false);
+
+let queueTimer = null;
+function watchQueue() {
+  const box = $('#queue-box');
+  box.hidden = false;
+  clearInterval(queueTimer);
+  queueTimer = setInterval(pollQueue, 1500);
+  pollQueue();
+}
+async function pollQueue() {
+  try {
+    const q = await api('/queue');
+    const done = q.rows.filter(r => r.status === 'done').length;
+    const pend = q.rows.filter(r => r.status === 'pending' || r.status === 'running').length;
+    $('#queue-status').textContent = q.running
+      ? `Downloading… ${done} done, ${pend} left`
+      : `Queue idle — ${done} done${q.rows.some(r => r.status === 'failed') ? ', ' + q.rows.filter(r => r.status === 'failed').length + ' failed' : ''}`;
+    $('#queue-logs').textContent = q.logs.join('\n');
+    if (!q.running && pend === 0) { clearInterval(queueTimer); queueTimer = null; if (currentPack) openPack(currentPack.pack.id); }
+  } catch { clearInterval(queueTimer); queueTimer = null; }
+}
+
+$('#pack-delete').onclick = async () => {
+  if (!currentPack || !confirm('Delete this pack? Files go to the SWM trash.')) return;
+  await api('/packs/' + currentPack.pack.id, { method: 'DELETE' });
+  showView('packs'); refreshLists().then(renderPacks);
+};
+
+$('#pack-mods').addEventListener('click', async e => {
+  if (!currentPack) return;
+  const li = e.target.closest('li[data-mod]'); if (!li) return;
+  const id = li.dataset.mod;
+  const ids = [...$('#pack-mods').querySelectorAll('li[data-mod]')].map(x => x.dataset.mod);
+  const i = ids.indexOf(id);
+  const move = n => api('/packs/' + currentPack.pack.id + '/order', { method: 'PUT', body: JSON.stringify({ ids: swap(ids, i, n) }) });
+  const btn = e.target;
+  try {
+    if (btn.dataset.up) await move(Math.max(0, i - 1));
+    else if (btn.dataset.down) await move(Math.min(ids.length - 1, i + 1));
+    else if (btn.dataset.rm) await api(`/packs/${currentPack.pack.id}/mods/${id}`, { method: 'DELETE' });
+    else if (btn.dataset.pin) {
+      const cur = currentPack.mods.find(m => m.mod_id === id);
+      await api(`/packs/${currentPack.pack.id}/mods/${id}`, { method: 'PATCH', body: JSON.stringify({ pin_version: cur?.pinned_version ? null : (cur?.time_updated || null) }) });
+    } else if (btn.dataset.note) {
+      const cur = currentPack.mods.find(m => m.mod_id === id);
+      const note = prompt('Pack note for this mod:', cur?.note ?? '');
+      if (note !== null) await api(`/packs/${currentPack.pack.id}/mods/${id}`, { method: 'PATCH', body: JSON.stringify({ note }) });
+    } else return;
+    await openPack(currentPack.pack.id); await refreshLists();
+  } catch (err) { toast(err.message, true); }
+});
+
+$('#lib-table').addEventListener('change', async e => {
+  const sel = e.target.closest('.add-to');
+  if (sel?.value) {
+    const id = sel.closest('tr').dataset.mod;
+    try { await api(`/packs/${sel.value}/mods`, { method: 'POST', body: JSON.stringify({ id }) }); toast('Added to pack'); }
+    catch (err) { toast(err.message, true); }
+    sel.value = '';
+  }
+});
+$('#lib-table').addEventListener('click', async e => {
+  const id = e.target?.dataset?.remove;
+  if (id && confirm('Remove this mod from the library?')) {
+    await api('/mods/' + id, { method: 'DELETE' });
+    await refreshLists(); renderLibrary();
+  }
+});
+
+$('#tm-file').onchange = async e => {
+  const f = e.target.files?.[0]; if (!f) return;
+  try {
+    const text = await f.text();
+    const plan = await api('/migrate/plan', { method: 'POST', body: JSON.stringify({ text }) });
+    if (!confirm(`Userscript export: ${plan.mods.length} mods, ${plan.lists.length} pack(s).\n${plan.warnings.slice(0, 3).join('\n')}\n\nMigrate into your library?`)) return;
+    const out = await api('/migrate', { method: 'POST', body: JSON.stringify({ text }) });
+    await refreshLists();
+    toast(`Migrated: ${out.addedMods} mods, ${out.addedPacks} packs${out.warnings.length ? ' · ' + out.warnings.length + ' notes' : ''}`);
+  } catch (err) { toast(err.message, true); }
+  e.target.value = '';
+};
+
+function swap(arr, i, j) { const a = [...arr]; [a[i], a[j]] = [a[j], a[i]]; return a; }
+
+// ---- browse tab ----
+
+let brPage = 1, brTotalPages = 1, brItems = [];
+const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : n ?? '—';
+
+async function browseRun() {
+  $('#br-grid').innerHTML = '<p class="empty">Loading…</p>';
+  try {
+    const out = await api('/browse?q=' + encodeURIComponent($('#br-q').value.trim()) +
+      '&sort=' + $('#br-sort').value + '&p=' + brPage);
+    brItems = out.items; brTotalPages = out.totalPages || 1;
+    $('#br-pageinfo').textContent = `page ${out.page} / ${brTotalPages} · ${out.total ?? '?'} mods`;
+    $('#br-prev').disabled = out.page <= 1;
+    $('#br-next').disabled = out.page >= brTotalPages;
+    $('#br-grid').innerHTML = brItems.map(m => `
+      <div class="card bcard" data-bid="${esc(m.id)}">
+        ${m.previewUrl ? `<img loading="lazy" src="${esc(m.previewUrl)}" alt="">` : ''}
+        <div class="card-title ell">${esc(m.title)}</div>
+        <div class="card-meta dim">${esc(m.author ?? '')}</div>
+        <div class="card-meta">★ ${fmtNum(m.subscriptions)} subs${m.votes != null ? ' · ' + fmtNum(m.votes) + ' votes' : ''}</div>
+        <div class="card-meta dim">${m.updated ? 'updated ' + new Date(m.updated * 1000).toLocaleDateString() : ''}</div>
+      </div>`).join('') || '<p class="empty">Nothing found.</p>';
+  } catch (e) { $('#br-grid').innerHTML = `<p class="empty">Browse failed: ${esc(e.message)}</p>`; }
+}
+
+$('#br-go').onclick = () => { brPage = 1; browseRun(); };
+$('#br-q').onkeydown = e => { if (e.key === 'Enter') { brPage = 1; browseRun(); } };
+$('#br-sort').onchange = () => { brPage = 1; browseRun(); };
+$('#br-prev').onclick = () => { if (brPage > 1) { brPage--; browseRun(); } };
+$('#br-next').onclick = () => { if (brPage < brTotalPages) { brPage++; browseRun(); } };
+
+$('#br-grid').addEventListener('click', e => {
+  const card = e.target.closest('[data-bid]');
+  if (card) openBrowseDetail(card.dataset.bid);
+});
+
+async function openBrowseDetail(id) {
+  const item = brItems.find(m => m.id === id);
+  $('#br-grid').style.display = 'none';
+  document.querySelector('.br-pager').style.display = 'none';
+  $('#br-detail').hidden = false;
+  $('#br-d-title').textContent = item?.title ?? id;
+  $('#br-d-meta').textContent = item ? `${item.author ?? ''} · ${fmtNum(item.subscriptions)} subscriptions · ${fmtNum(item.votes)} votes${item.updated ? ' · updated ' + new Date(item.updated * 1000).toLocaleDateString() : ''}` : '';
+  $('#br-d-steam').href = 'https://steamcommunity.com/sharedfiles/filedetails/?id=' + id;
+  $('#br-d-shots').innerHTML = ''; $('#br-d-desc').textContent = 'Loading details…'; $('#br-d-comments').innerHTML = '';
+  $('#br-d-pack').dataset.mod = id;
+  try {
+    const [det] = await api('/workshop/details', { method: 'POST', body: JSON.stringify({ ids: [id] }) });
+    $('#br-d-desc').textContent = det?.description ? det.description.slice(0, 1500) : 'No description.';
+  } catch (e) { $('#br-d-desc').textContent = 'Description unavailable: ' + e.message; }
+  api('/browse/extra/' + id).then(x => {
+    $('#br-d-shots').innerHTML = (x.screenshots ?? []).slice(0, 8).map(s => `<img loading="lazy" src="${esc(s)}" alt="">`).join('');
+  }).catch(() => {});
+  api('/browse/comments/' + id + '?limit=10').then(cs => {
+    $('#br-d-comments').innerHTML = cs.map(c => `<li><b>${esc(c.author)}</b> <span class="dim">${c.time ?? ''}</span><p>${esc(c.text.slice(0, 400))}</p></li>`).join('') || '<li class="empty">No comments.</li>';
+  }).catch(() => { $('#br-d-comments').innerHTML = '<li class="empty">Comments unavailable.</li>'; });
+}
+$('#br-back').onclick = () => {
+  $('#br-detail').hidden = true;
+  $('#br-grid').style.display = '';
+  document.querySelector('.br-pager').style.display = '';
+};
+$('#br-d-pack').addEventListener('change', async e => {
+  const packId = e.target.value, modId = e.target.dataset.mod;
+  if (!packId || !modId) return;
+  try {
+    await api(`/packs/${packId}/mods`, { method: 'POST', body: JSON.stringify({ id: modId }) });
+    toast('Added to pack');
+  } catch (err) { toast(err.message, true); }
+  e.target.value = '';
+});
+
+// ---- settings ----
+const SET_KEYS = {
+  'download.engine': '#set-download-engine',
+  'steamcmd.path': '#set-steamcmd',
+  'steam.root': '#set-steamroot',
+  'v3.docs': '#set-v3docs'
+};
+
+async function loadSettings() {
+  try {
+    const s = await api('/settings');
+    for (const [key, sel] of Object.entries(SET_KEYS)) $(sel).value = s[key] ?? '';
+    $('#set-status').textContent = '';
+    await showDetected();
+  } catch (e) { $('#set-status').textContent = e.message; }
+}
+
+async function showDetected() {
+  try {
+    const st = await api('/status');
+    const lz = await api('/launcher');
+    $('#set-detected').innerHTML = `
+      <div>Victoria 3 docs: <b>${esc(st.v3.docs || 'not found')}</b> — ${st.v3.enabled_now} mod(s) enabled in content_load now</div>
+      <div>Launcher: playset <b>${esc(lz.activePlayset || 'none')}</b>, ${lz.enabledMods} mod(s) enabled${lz.running ? ' — <b>launcher is running</b>' : ''}</div>
+      <div>Steam roots: <b>${esc((st.steam.roots || []).join(', ') || 'not found')}</b></div>
+      <div>SteamCMD: <b>${esc(st.steamcmd || 'not found')}</b></div>
+      <div>Victoria 3 running: <b>${st.gameRunning ? 'yes — close it before Apply' : 'no'}</b></div>`;
+  } catch (e) { $('#set-detected').textContent = 'Detection failed: ' + e.message; }
+}
+
+$('#set-save').onclick = async () => {
+  try {
+    for (const [key, sel] of Object.entries(SET_KEYS)) {
+      await api('/settings', { method: 'POST', body: JSON.stringify({ key, value: $(sel).value.trim() }) });
+    }
+    $('#set-status').textContent = 'Saved. Empty path fields mean “auto-detect”.';
+  } catch (e) { $('#set-status').textContent = e.message; }
+};
+$('#set-detect').onclick = () => { showDetected(); };
+
+// ---- boot ----
+if (!token) { document.body.innerHTML = '<p style="padding:2rem">Open SWM from the URL printed in its console (it includes the session token).</p>'; throw new Error('no token'); }
+await refreshLists();
+renderPacks();
+showView('packs');
