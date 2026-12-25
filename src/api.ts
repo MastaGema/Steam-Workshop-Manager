@@ -167,12 +167,13 @@ export function createApi(core: Core, token: string) {
     if (path === '/api/status' && req.method === 'GET') {
       const { steamRoots, steamLibraries } = await import('./steam.ts');
       const { steamcmdPath } = await import('./download/steamcmd.ts');
-      const { gameRunning } = await import('./games/victoria3.ts');
+      const { GAMES, gameRunning, gameStatus } = await import('./games/paradox.ts');
+      const games: Record<string, unknown> = {};
+      for (const g of GAMES) games[g.key] = { ...gameStatus(core.store, g), running: await gameRunning(g) };
       return json(res, 200, {
         steam: { roots: steamRoots(core.store), libraries: steamLibraries(core.store) },
         steamcmd: steamcmdPath(core.store),
-        v3: core.v3(),
-        gameRunning: await gameRunning()
+        games
       });
     }
     if (path === '/api/settings' && req.method === 'GET') {
@@ -184,8 +185,16 @@ export function createApi(core: Core, token: string) {
       return json(res, 200, { ok: true });
     }
     if (path === '/api/launcher' && req.method === 'GET') {
-      const { launcherStatus, launcherRunning } = await import('./games/v3launcher.ts');
-      try { return json(res, 200, { running: await launcherRunning(), ...launcherStatus(core.store) }); }
+      const { gameForAppid } = await import('./games/paradox.ts');
+      const game = gameForAppid(Number(url.searchParams.get('appid')) || 529340);
+      if (!game) return json(res, 200, { running: false, db: null, activePlayset: null, enabledMods: 0, error: 'no launcher integration for that game' });
+      try {
+        const { launcherRunning } = await import('./games/launcher.ts');
+        const st = game.playsetsFile
+          ? (await import('./games/playsets.ts')).playsetStatus(core.store, game)
+          : (await import('./games/launcher.ts')).launcherStatus(core.store, game);
+        return json(res, 200, { running: await launcherRunning(), game: game.name, ...st });
+      }
       catch (e: any) { return json(res, 200, { running: false, db: null, activePlayset: null, enabledMods: 0, error: e?.message ?? String(e) }); }
     }
     if (seg[1] === 'packs' && seg[3] === 'prepare' && req.method === 'POST') {
@@ -231,9 +240,13 @@ export function createApi(core: Core, token: string) {
     }
     if (seg[1] === 'packs' && seg[3] === 'audit' && req.method === 'POST') {
       const { auditPack } = await import('./audit.ts');
-      const { mods } = core.packDetail(Number(seg[2]));
-      const items = await auditPack(core.store, mods, { gameVersion: body.game_version || undefined, comments: body.comments });
-      return json(res, 200, { items, gameVersion: core.store.setting('v3.version') ?? null });
+      const { gameForAppid } = await import('./games/paradox.ts');
+      const packId = Number(seg[2]);
+      const { mods, pack } = core.packDetail(packId);
+      const gkey = gameForAppid(pack.appid)?.key ?? 'v3';
+      const gv = body.game_version || core.store.setting(`${gkey}.version`) || undefined;
+      const items = await auditPack(core.store, mods, { gameVersion: gv, comments: body.comments });
+      return json(res, 200, { items, gameVersion: gv ?? null });
     }
     if (seg[1] === 'packs' && seg[3] === 'order' && seg[4] === 'solve' && req.method === 'POST') {
       const r = await core.solveOrder(Number(seg[2]));

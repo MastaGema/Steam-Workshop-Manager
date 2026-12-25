@@ -4,7 +4,8 @@ import { Store, type Mod, type Pack } from './db.ts';
 import { parseWorkshopRef, fetchModDetails, expandCollection, isCollection, type WorkshopMod } from './workshop.ts';
 import { buildSwmPack, type SwmPack } from './swmpack.ts';
 import { paths, slugify } from './platform.ts';
-import { applyModList, docsDir, gameRunning, v3Status } from './games/victoria3.ts';
+import { applyModList, docsDir, gameForAppid, gameRunning, gameStatus, GAMES } from './games/paradox.ts';
+import type { Game } from './games/paradox.ts';
 import { installMod, findModRoot, extractArchive, dirSize } from './download/install.ts';
 import { mineDeps, topoOrder } from './order.ts';
 import { detectRedundant } from './redundancy.ts';
@@ -112,11 +113,20 @@ export class Core {
     return { adopted, queued };
   }
 
+  /** The local-integration adapter for a pack's game, or a clear error. */
+  gameForPack(packId: number): Game {
+    const { pack } = this.packDetail(packId);
+    const game = gameForAppid(pack.appid);
+    if (!game) throw new Error(`No local mod-folder integration for game ${pack.appid} yet`);
+    return game;
+  }
+
   async applyPack(packId: number, force = false): Promise<{ wrote: string; count: number; launcher?: string }> {
-    if (!force && await gameRunning()) throw new Error('Victoria 3 is running — close it before applying (or force)');
+    const game = this.gameForPack(packId);
+    if (!force && await gameRunning(game)) throw new Error(`${game.name} is running — close it before applying (or force)`);
     const { mods } = this.packDetail(packId);
-    const docs = docsDir(this.store);
-    if (!docs) throw new Error('Victoria 3 documents folder not found (set v3.docs in settings)');
+    const docs = docsDir(this.store, game);
+    if (!docs) throw new Error(`${game.name} documents folder not found (set ${game.key}.docs in settings)`);
     // The Paradox launcher only lists mods found under <docs>/mod/ and rewrites
     // content_load.json itself on start — so deploy there, not from the cache.
     const modDir = join(docs, 'mod');
@@ -140,22 +150,29 @@ export class Core {
       if (/^\d+$/.test(pm.mod_id)) entries.push({ workshopId: pm.mod_id, title: safe, dirPath: dst, version: f.version });
     }
     if (absent.length) throw new Error(`Not downloaded yet: ${absent.join(', ')}`);
-    const out = applyModList(this.store, paths);
+    const wrote = game.listFile ? applyModList(this.store, game, paths).wrote : modDir;
     // Best-effort: flip the pack's mods on in the launcher's active playset so the game
     // actually loads them. Skip silently when the launcher DB is absent or busy.
     let launcher: string | undefined;
     try {
-      const { syncActivePlayset } = await import('./games/v3launcher.ts');
-      const r = await syncActivePlayset(this.store, entries, true);
+      let r: { playset: string; added: number; toggled: number };
+      if (game.playsetsFile) {
+        const { syncPlayset } = await import('./games/playsets.ts');
+        r = await syncPlayset(this.store, game, entries, true);
+      } else {
+        const { syncActivePlayset } = await import('./games/launcher.ts');
+        r = await syncActivePlayset(this.store, game, entries, true);
+      }
       launcher = `playset "${r.playset}": ${r.added} registered, ${r.toggled} toggled`;
     } catch (e: any) { launcher = 'launcher not updated: ' + (e?.message ?? e); }
-    return { wrote: out.wrote, count: out.count, launcher };
+    return { wrote, count: paths.length, launcher };
   }
 
   async setPackLauncher(packId: number, enabled: boolean) {
+    const game = this.gameForPack(packId);
     const { mods } = this.packDetail(packId);
-    const docs = docsDir(this.store);
-    if (!docs) throw new Error('Victoria 3 documents folder not found (set v3.docs in settings)');
+    const docs = docsDir(this.store, game);
+    if (!docs) throw new Error(`${game.name} documents folder not found (set ${game.key}.docs in settings)`);
     const modDir = join(docs, 'mod');
     const entries: { workshopId: string; title: string; dirPath: string }[] = [];
     for (const pm of mods) {
@@ -164,8 +181,12 @@ export class Core {
       if (/^\d+$/.test(pm.mod_id) && existsSync(dst)) entries.push({ workshopId: pm.mod_id, title: safe, dirPath: dst });
     }
     if (!entries.length) throw new Error('No deployed mods for this pack yet — apply it first');
-    const { syncActivePlayset } = await import('./games/v3launcher.ts');
-    return syncActivePlayset(this.store, entries, enabled);
+    if (game.playsetsFile) {
+      const { syncPlayset } = await import('./games/playsets.ts');
+      return syncPlayset(this.store, game, entries, enabled);
+    }
+    const { syncActivePlayset } = await import('./games/launcher.ts');
+    return syncActivePlayset(this.store, game, entries, enabled);
   }
 
   /** Mine dependencies among a pack's mods and rewrite the load order topologically. */
@@ -231,9 +252,10 @@ export class Core {
 
   /** Read real Victoria 3 crash artifacts and attribute suspect files to pack mods. */
   async crashReport(packId: number) {
+    const game = this.gameForPack(packId);
     const { mods } = this.packDetail(packId);
-    const docs = docsDir(this.store);
-    if (!docs) throw new Error('Victoria 3 documents folder not found (set v3.docs in settings)');
+    const docs = docsDir(this.store, game);
+    if (!docs) throw new Error(`${game.name} documents folder not found (set ${game.key}.docs in settings)`);
     const entries: { id: string; title: string; dirPath: string }[] = [];
     for (const pm of mods) {
       const safe = (pm.title || pm.mod_id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
@@ -273,7 +295,11 @@ export class Core {
     return mods.map(pm => ({ id: pm.mod_id, title: pm.title, installed: !!this.store.modFile(pm.mod_id) }));
   }
 
-  v3() { return v3Status(this.store); }
+  gamesStatus() {
+    const out: Record<string, unknown> = {};
+    for (const g of GAMES) out[g.key] = gameStatus(this.store, g);
+    return out;
+  }
 
   /** Sweep the cache: stale version copies, staging leftovers, dirs of mods no longer in the library. */
   pruneCache(): { removedDirs: number; freedBytes: number } {

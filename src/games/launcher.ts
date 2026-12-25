@@ -1,13 +1,15 @@
 // Paradox launcher v2 integration: the launcher keeps its real mod registry in
-// launcher-v2.sqlite (playsets drive enabled state; content_load.json is derived on start).
-// Only safe to write while both the launcher and the game are closed.
+// launcher-v2.sqlite inside the game's documents folder (playsets drive enabled
+// state; content_load.json is derived on start). Only safe to write while both
+// the launcher and the game are closed.
 
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { platform, runningProcesses } from '../platform.ts';
-import { docsDir, gameRunning } from './victoria3.ts';
+import { docsDir, gameRunning } from './paradox.ts';
+import type { Game } from './paradox.ts';
 import type { Store } from '../db.ts';
 
 const LAUNCHER_PROCS = ['paradox launcher.exe', 'paradoxlauncher.exe'];
@@ -18,15 +20,15 @@ export async function launcherRunning(): Promise<boolean> {
   return procs.some(n => LAUNCHER_PROCS.includes(n));
 }
 
-export function launcherDbPath(store: Store): string | null {
-  const docs = docsDir(store);
+export function launcherDbPath(store: Store, game: Game): string | null {
+  const docs = docsDir(store, game);
   if (!docs) return null;
   const db = join(docs, 'launcher-v2.sqlite');
   return existsSync(db) ? db : null;
 }
 
-export function launcherStatus(store: Store) {
-  const dbPath = launcherDbPath(store);
+export function launcherStatus(store: Store, game: Game) {
+  const dbPath = launcherDbPath(store, game);
   if (!dbPath) return { db: null, activePlayset: null, enabledMods: 0 };
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
@@ -42,12 +44,12 @@ export function launcherStatus(store: Store) {
 export type LauncherEntry = { workshopId: string; title: string; dirPath: string; version?: number };
 
 export async function syncActivePlayset(
-  store: Store, entries: LauncherEntry[], enabled: boolean
+  store: Store, game: Game, entries: LauncherEntry[], enabled: boolean
 ): Promise<{ playset: string; added: number; toggled: number }> {
   if (entries.length === 0) throw new Error('Nothing to sync');
-  if (await gameRunning()) throw new Error('Victoria 3 is running — close it before touching the launcher playset');
+  if (await gameRunning(game)) throw new Error(`${game.name} is running — close it before touching the launcher playset`);
   if (await launcherRunning()) throw new Error('Paradox launcher is running — close it before touching its database');
-  const dbPath = launcherDbPath(store);
+  const dbPath = launcherDbPath(store, game);
   if (!dbPath) throw new Error('launcher-v2.sqlite not found — open the Paradox launcher once');
 
   const db = new DatabaseSync(dbPath);

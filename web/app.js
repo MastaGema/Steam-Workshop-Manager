@@ -136,7 +136,7 @@ $('#pastebar').addEventListener('submit', async e => {
 
 $('#new-pack').onclick = async () => {
   const name = prompt('Pack name:'); if (!name) return;
-  const appid = Number(prompt('Game appid (Victoria 3 = 529340):', '529340')); if (!appid) return;
+  const appid = Number(prompt('Game appid — Victoria 3 = 529340, Europa Universalis V = 3450310:', '529340')); if (!appid) return;
   try { const p = await api('/packs', { method: 'POST', body: JSON.stringify({ name, appid }) }); await refreshLists(); openPack(p.id); }
   catch (e) { toast(e.message, true); }
 };
@@ -408,7 +408,7 @@ const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3)
 async function browseRun() {
   $('#br-grid').innerHTML = '<p class="empty">Loading…</p>';
   try {
-    const out = await api('/browse?q=' + encodeURIComponent($('#br-q').value.trim()) +
+    const out = await api('/browse?appid=' + $('#br-game').value + '&q=' + encodeURIComponent($('#br-q').value.trim()) +
       '&sort=' + $('#br-sort').value + '&p=' + brPage);
     brItems = out.items; brTotalPages = out.totalPages || 1;
     $('#br-pageinfo').textContent = `page ${out.page} / ${brTotalPages} · ${out.total ?? '?'} mods`;
@@ -428,6 +428,7 @@ async function browseRun() {
 $('#br-go').onclick = () => { brPage = 1; browseRun(); };
 $('#br-q').onkeydown = e => { if (e.key === 'Enter') { brPage = 1; browseRun(); } };
 $('#br-sort').onchange = () => { brPage = 1; browseRun(); };
+$('#br-game').onchange = () => { brPage = 1; browseRun(); };
 $('#br-prev').onclick = () => { if (brPage > 1) { brPage--; browseRun(); } };
 $('#br-next').onclick = () => { if (brPage < brTotalPages) { brPage++; browseRun(); } };
 
@@ -478,7 +479,9 @@ const SET_KEYS = {
   'steamcmd.path': '#set-steamcmd',
   'steam.root': '#set-steamroot',
   'v3.docs': '#set-v3docs',
-  'v3.version': '#set-gamever'
+  'v3.version': '#set-gamever',
+  'eu5.docs': '#set-eu5docs',
+  'eu5.version': '#set-eu5ver'
 };
 
 async function loadSettings() {
@@ -493,13 +496,14 @@ async function loadSettings() {
 async function showDetected() {
   try {
     const st = await api('/status');
-    const lz = await api('/launcher');
-    $('#set-detected').innerHTML = `
-      <div>Victoria 3 docs: <b>${esc(st.v3.docs || 'not found')}</b> — ${st.v3.enabled_now} mod(s) enabled in content_load now</div>
-      <div>Launcher: playset <b>${esc(lz.activePlayset || 'none')}</b>, ${lz.enabledMods} mod(s) enabled${lz.running ? ' — <b>launcher is running</b>' : ''}</div>
+    const gameRows = await Promise.all(Object.values(st.games || {}).map(async (g) => {
+      const lz = await api('/launcher?appid=' + g.appid);
+      return `<div>${esc(g.name)} docs: <b>${esc(g.docs || 'not found')}</b>${g.running ? ' — <b>game is running</b>, close it before Apply' : ''}
+        <div class="dim">Playset <b>${esc(lz.activePlayset || 'none')}</b>: ${lz.enabledMods} mod(s) enabled${lz.running ? ' — <b>launcher is running</b>' : ''}</div></div>`;
+    }));
+    $('#set-detected').innerHTML = gameRows.join('') + `
       <div>Steam roots: <b>${esc((st.steam.roots || []).join(', ') || 'not found')}</b></div>
-      <div>SteamCMD: <b>${esc(st.steamcmd || 'not found')}</b></div>
-      <div>Victoria 3 running: <b>${st.gameRunning ? 'yes — close it before Apply' : 'no'}</b></div>`;
+      <div>SteamCMD: <b>${esc(st.steamcmd || 'not found')}</b></div>`;
   } catch (e) { $('#set-detected').textContent = 'Detection failed: ' + e.message; }
 }
 

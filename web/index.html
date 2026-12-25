@@ -31,7 +31,8 @@
 
   <section id="view-browse" hidden>
     <div class="br-bar">
-      <input id="br-q" type="text" placeholder="Search the Victoria 3 Workshop…">
+      <select id="br-game"><option value="529340">Victoria 3</option><option value="3450310">Europa Universalis V</option></select>
+      <input id="br-q" type="text" placeholder="Search the Workshop…">
       <select id="br-sort">
         <option value="trend">Trending</option>
         <option value="toprated">Top rated</option>
@@ -92,6 +93,8 @@
       <label><span>Steam root folder</span><input id="set-steamroot" type="text" placeholder="auto-detect"></label>
       <label><span>Victoria 3 documents folder</span><input id="set-v3docs" type="text" placeholder="auto-detect"></label>
       <label><span>Victoria 3 game version <em class="muted">(enables audit comparisons — e.g. 1.15.2)</em></span><input id="set-gamever" type="text" placeholder="unknown"></label>
+      <label><span>Europa Universalis V documents folder</span><input id="set-eu5docs" type="text" placeholder="auto-detect"></label>
+      <label><span>EU5 game version <em class="muted">(e.g. 1.2.3)</em></span><input id="set-eu5ver" type="text" placeholder="unknown"></label>
     </div>
     <div class="set-foot">
       <button id="set-save">Save</button>
