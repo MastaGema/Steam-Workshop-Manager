@@ -77,7 +77,7 @@ async function openPack(id) {
       </div>
       <div class="mod-actions">
         <button data-up title="Move up">↑</button><button data-down title="Move down">↓</button>
-        <button data-pin>${m.pinned_version ? 'unpin' : 'pin v'}</button>
+        <button data-pin title="Freeze this mod at the current Workshop version">${m.pinned_version ? 'unpin' : 'pin ' + fmtDate(m.time_updated)}</button>
         <button data-note title="Edit note">note</button>
         <button class="danger" data-rm>remove</button>
       </div>
@@ -392,6 +392,12 @@ $('#set-save').onclick = async () => {
   } catch (e) { $('#set-status').textContent = e.message; }
 };
 $('#set-detect').onclick = () => { showDetected(); };
+$('#set-prune').onclick = async () => {
+  try {
+    const r = await api('/cache/prune', { method: 'POST', body: JSON.stringify({}) });
+    toast(`Cache swept: ${r.removedDirs} folder(s), ${r.freedMb} MB freed`);
+  } catch (e) { toast(e.message, true); }
+};
 
 // ---- boot ----
 if (!token) { document.body.innerHTML = '<p style="padding:2rem">Open SWM from the URL printed in its console (it includes the session token).</p>'; throw new Error('no token'); }

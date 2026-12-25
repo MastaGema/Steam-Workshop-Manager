@@ -202,6 +202,10 @@ export function createApi(core: Core, token: string) {
       return json(res, 200, { started: true });
     }
     if (path === '/api/queue/clear' && req.method === 'POST') { core.store.queueClear(); return json(res, 200, { ok: true }); }
+    if (path === '/api/cache/prune' && req.method === 'POST') {
+      const r = core.pruneCache();
+      return json(res, 200, { ...r, freedMb: Math.round(r.freedBytes / 1048576 * 10) / 10 });
+    }
     if (seg[1] === 'packs' && seg[3] === 'apply' && req.method === 'POST') {
       return json(res, 200, await core.applyPack(Number(seg[2]), !!body.force));
     }

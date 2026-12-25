@@ -1,11 +1,11 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join, normalize } from 'node:path';
 import { Store, type Mod, type Pack } from './db.ts';
 import { parseWorkshopRef, fetchModDetails, expandCollection, isCollection, type WorkshopMod } from './workshop.ts';
 import { buildSwmPack, type SwmPack } from './swmpack.ts';
 import { paths, slugify } from './platform.ts';
 import { applyModList, docsDir, gameRunning, v3Status } from './games/victoria3.ts';
-import { installMod, findModRoot, extractArchive } from './download/install.ts';
+import { installMod, findModRoot, extractArchive, dirSize } from './download/install.ts';
 import { downloadResumable } from './download/http.ts';
 import type { Queue } from './download/queue.ts';
 
@@ -194,6 +194,36 @@ export class Core {
   }
 
   v3() { return v3Status(this.store); }
+
+  /** Sweep the cache: stale version copies, staging leftovers, dirs of mods no longer in the library. */
+  pruneCache(): { removedDirs: number; freedBytes: number } {
+    let removedDirs = 0, freedBytes = 0;
+    const rm = (dir: string) => {
+      try { freedBytes += dirSize(dir); rmSync(dir, { recursive: true, force: true }); removedDirs++; } catch { /* already gone */ }
+    };
+    const cacheMods = join(paths.cache(), 'mods');
+    if (existsSync(cacheMods)) {
+      for (const appDir of readdirSync(cacheMods)) {
+        const appPath = join(cacheMods, appDir);
+        if (!statSync(appPath).isDirectory()) continue;
+        for (const modId of readdirSync(appPath)) {
+          const modPath = join(appPath, modId);
+          const rec = this.store.modFile(modId);
+          const keep = rec && existsSync(rec.path) ? rec.path : null; // recorded copy wins
+          for (const vDir of readdirSync(modPath)) {
+            const full = join(modPath, vDir);
+            if (keep && (full === keep || full === normalize(keep))) continue;
+            rm(full);
+          }
+          try { if (readdirSync(modPath).length === 0) rmSync(modPath, { recursive: true, force: true }); } catch { /* non-dir */ }
+        }
+        try { if (readdirSync(appPath).length === 0) rmSync(appPath, { recursive: true, force: true }); } catch { /* not empty */ }
+      }
+    }
+    const staging = join(paths.cache(), 'staging');
+    if (existsSync(staging)) for (const d of readdirSync(staging)) rm(join(staging, d));
+    return { removedDirs, freedBytes };
+  }
 
   /** Manual source: any URL to a mod zip; extracted, normalized, stored local-only. */
   async addManual(url: string, title: string, packId?: number): Promise<Mod> {
