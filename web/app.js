@@ -55,6 +55,7 @@ function renderLibrary() {
       <td>${fmtDate(m.time_updated)}</td>
       <td class="row-actions">
         <select class="add-to"><option value="">add to pack…</option>${packs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
+        <button class="ghost" data-family="${esc(m.id)}">family</button>
         <button class="danger ghost" data-remove="${esc(m.id)}">remove</button>
       </td>
     </tr>`).join('') || '<tr><td colspan="5" class="empty">Nothing tracked yet.</td></tr>';
@@ -67,6 +68,9 @@ async function openPack(id) {
   currentPack = detail;
   $('#pack-updates').hidden = true;
   $('#pack-audit').hidden = true;
+  $('#pack-order').hidden = true;
+  $('#pack-deep').hidden = true;
+  $('#pack-crash').hidden = true;
   $('#pack-name').textContent = detail.pack.name;
   $('#pack-mods').innerHTML = detail.mods.map((m, i) => `
     <li data-mod="${esc(m.mod_id)}">
@@ -103,7 +107,7 @@ $('#tabs').addEventListener('click', e => {
   if (tab === 'packs') { refreshLists().then(renderPacks); showView('packs'); }
   else if (tab === 'browse') { showView('browse'); if (!brItems.length) browseRun(); }
   else if (tab === 'settings') { showView('settings'); loadSettings(); }
-  else { refreshLists().then(renderLibrary); showView('library'); }
+  else { $('#lib-family').hidden = true; refreshLists().then(renderLibrary); showView('library'); }
 });
 $('#back-to-packs').onclick = () => { refreshLists().then(renderPacks); showView('packs'); };
 $('#pack-grid').addEventListener('click', e => {
@@ -210,6 +214,85 @@ $('#pack-audit-btn').onclick = async () => {
   btn.disabled = false; btn.textContent = 'Audit';
 };
 
+$('#pack-deep-btn').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-deep-btn');
+  btn.disabled = true; btn.textContent = 'Scanning…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/deepscan`, { method: 'POST', body: JSON.stringify({}) });
+    const titleOf = id => currentPack?.mods.find(m => m.mod_id === id)?.title ?? id;
+    const box = $('#pack-deep');
+    const rows = [];
+    for (const g of r.redundancy) {
+      rows.push(`<div class="au-row warn"><span class="au-icon">⚠</span><div><b>${esc(g.containerTitle)}</b> already includes: <b>${g.redundant.map(x => esc(x.title)).join(', ')}</b><div class="au-reasons">redundant in this pack (${g.redundant.map(x => esc(x.why)).join(' · ')}) — you can remove those.</div></div></div>`);
+    }
+    for (const c of r.conflicts) {
+      const cnt = (d) => c.duplicateFiles.filter(f => f.danger === d).length;
+      const parts = [];
+      if (cnt('high')) parts.push(`${cnt('high')} high-risk duplicate file(s) (events/common)`);
+      if (cnt('medium')) parts.push(`${cnt('medium')} localization overlap(s)`);
+      if (cnt('low')) parts.push(`${cnt('low')} minor duplicate(s)`);
+      if (c.sharedNamespaces.length) parts.push(`shared namespace(s): ${c.sharedNamespaces.map(esc).join(', ')}`);
+      rows.push(`<div class="au-row ${c.score >= 6 ? 'problem' : c.score > 0 ? 'warn' : 'ok'}">
+        <span class="au-icon">${c.score >= 6 ? '✗' : c.score > 0 ? '⚠' : '✓'}</span>
+        <div><b>${esc(titleOf(c.a))}</b> vs <b>${esc(titleOf(c.b))}</b>
+        <div class="au-reasons">${parts.join(' · ') || 'no overlapping files'}</div></div></div>`);
+    }
+    if (!r.scanned) rows.push('<div class="au-row ok"><span class="au-icon">ℹ</span><div>No downloaded mod folders for this pack yet — download it first, then deep scan compares real files.</div></div>');
+    else if (!rows.length) rows.push('<div class="au-row ok"><span class="au-icon">✓</span><div>Nothing overlapping — the mods in this pack look independent.</div></div>');
+    box.hidden = false;
+    box.innerHTML = `<div class="au-head">Deep scan — ${r.scanned} downloaded mod folder(s) compared${r.redundancy.length ? `, ${r.redundancy.length} redundancy group(s)` : ''}${r.conflicts.length ? `, ${r.conflicts.length} overlap(s)` : ''}</div>` + rows.join('');
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Deep scan';
+};
+
+$('#pack-crash-btn').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-crash-btn');
+  btn.disabled = true; btn.textContent = 'Hunting…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/crash`, { method: 'POST', body: JSON.stringify({}) });
+    const box = $('#pack-crash');
+    const rows = [];
+    for (const c of r.crashes) {
+      const label = c.file.split(/[\\/]/).slice(-2).join(' / ');
+      const tail = c.errorLines.slice(0, 8).map(l => `<div class="au-reasons">${esc(l)}</div>`).join('');
+      rows.push(`<div class="au-row ok"><span class="au-icon">📄</span><div><b>${esc(label)}</b> <span class="dim">${esc(c.when.slice(0, 16).replace('T', ' '))}</span><div class="au-reasons">${c.errorLines.length} error line(s), ${c.suspectPaths.length} file path(s) mentioned${c.modHints.length ? `, ${c.modHints.length} mod reference(s)` : ''}</div>${tail}</div></div>`);
+    }
+    if (!r.crashes.length) {
+      rows.push('<div class="au-row ok"><span class="au-icon">ℹ</span><div>No crash logs or game logs found in the Victoria 3 documents folder yet.</div></div>');
+    } else if (!r.suspects.length) {
+      rows.push('<div class="au-row warn"><span class="au-icon">⚠</span><div>No pack mod could be pinned to these errors with confidence — the engine only reports file paths. Read the error lines above.</div></div>');
+    }
+    for (const s of r.suspects) {
+      rows.push(`<div class="au-row problem"><span class="au-icon">✗</span><div><b>${esc(s.title)}</b><div class="au-reasons">${s.hits.map(esc).join(' · ')}</div></div></div>`);
+    }
+    box.hidden = false;
+    box.innerHTML = `<div class="au-head">Crash hunt — ${r.crashes.length} source(s) read${r.suspects.length ? `, ${r.suspects.length} suspect(s)` : ''}</div>` + rows.join('');
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Crash hunt';
+};
+
+$('#pack-order-btn').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-order-btn');
+  btn.disabled = true; btn.textContent = 'Solving…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/order/solve`, { method: 'POST', body: JSON.stringify({}) });
+    const box = $('#pack-order');
+    const rows = [];
+    if (!r.edges) rows.push('<div class="au-row ok"><span class="au-icon">✓</span><div>No dependency links found between these mods — order left as is.</div></div>');
+    for (const m of r.moved) rows.push(`<div class="au-row ok"><span class="au-icon">↑</span><div><b>${esc(m.title)}</b><div class="au-reasons">moved ${m.from + 1} → ${m.to + 1}</div></div></div>`);
+    for (const c of r.cycles) rows.push(`<div class="au-row warn"><span class="au-icon">⚠</span><div>Circular dependency involving <b>${esc(c)}</b> — left in current order.</div></div>`);
+    for (const x of r.missing) rows.push(`<div class="au-row warn"><span class="au-icon">⚠</span><div>Missing dependency: <b>${esc(x.title)}</b> is required by a mod in this pack (${esc(x.why)})${/^\d+$/.test(x.id) ? ` — <a class="ghost-link" href="https://steamcommunity.com/sharedfiles/filedetails/?id=${esc(x.id)}" target="_blank">open on Steam</a>` : ''}</div></div>`);
+    box.hidden = false;
+    box.innerHTML = `<div class="au-head">Auto-order — ${r.edges} dependency edge(s) found${r.changed ? ', order updated' : ', nothing to move'}</div>` + rows.join('');
+    if (r.changed && currentPack) await openPack(currentPack.pack.id), $('#pack-order').hidden = false;
+    await refreshLists();
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Auto-order';
+};
+
 async function launcherToggle(enabled) {  if (!currentPack) return;
   try {
     const r = await api(`/packs/${currentPack.pack.id}/launcher`, { method: 'POST', body: JSON.stringify({ enabled }) });
@@ -280,6 +363,21 @@ $('#lib-table').addEventListener('change', async e => {
   }
 });
 $('#lib-table').addEventListener('click', async e => {
+  const fam = e.target?.dataset?.family;
+  if (fam) {
+    try {
+      const f = await api('/family/' + encodeURIComponent(fam));
+      const box = $('#lib-family');
+      box.hidden = false;
+      const link = (x) => `<b>${esc(x.title)}</b> <span class="au-reasons">(${esc(x.why)})</span>`;
+      box.innerHTML = `<div class="au-head">Family of “${esc(f.base?.title ?? fam)}” — within your library</div>` +
+        (f.needs.length ? `<div class="au-row ok"><span class="au-icon">↑</span><div>It needs: ${f.needs.map(link).join(', ')}</div></div>` : '') +
+        (f.children.length ? f.children.map(c => `<div class="au-row ok"><span class="au-icon">↓</span><div>${link(c)} is made for it</div></div>`).join('') :
+          '<div class="au-row"><span class="au-icon">·</span><div>No library mods declare it as a base. Add more mods (or whole collections) — the family grows as the library does.</div></div>');
+      box.scrollIntoView({ block: 'nearest' });
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const id = e.target?.dataset?.remove;
   if (id && confirm('Remove this mod from the library?')) {
     await api('/mods/' + id, { method: 'DELETE' });

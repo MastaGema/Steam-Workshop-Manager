@@ -6,6 +6,8 @@ import { buildSwmPack, type SwmPack } from './swmpack.ts';
 import { paths, slugify } from './platform.ts';
 import { applyModList, docsDir, gameRunning, v3Status } from './games/victoria3.ts';
 import { installMod, findModRoot, extractArchive, dirSize } from './download/install.ts';
+import { mineDeps, topoOrder } from './order.ts';
+import { detectRedundant } from './redundancy.ts';
 import { downloadResumable } from './download/http.ts';
 import type { Queue } from './download/queue.ts';
 
@@ -164,6 +166,84 @@ export class Core {
     if (!entries.length) throw new Error('No deployed mods for this pack yet — apply it first');
     const { syncActivePlayset } = await import('./games/v3launcher.ts');
     return syncActivePlayset(this.store, entries, enabled);
+  }
+
+  /** Mine dependencies among a pack's mods and rewrite the load order topologically. */
+  async solveOrder(packId: number) {
+    const { mods } = this.packDetail(packId);
+    const current = mods.map(m => m.mod_id);
+    const inPack = new Set(current);
+    const edges = [];
+    const missing = new Map<string, { neededBy: string; title: string; confidence: number; why: string }>();
+    for (const pm of mods) {
+      const row = this.store.getMod(pm.mod_id);
+      let raw: unknown = null;
+      try { raw = JSON.parse(row?.raw ?? 'null'); } catch { /* no raw */ }
+      for (const e of mineDeps({ id: pm.mod_id, title: pm.title ?? row?.title ?? '', raw })) {
+        if (inPack.has(e.from) && inPack.has(e.to)) edges.push(e);
+        else if (!inPack.has(e.from)) {
+          const needTitle = this.store.getMod(e.from)?.title ?? e.from;
+          const prev = missing.get(e.from);
+          if (!prev || e.confidence > prev.confidence) missing.set(e.from, { neededBy: pm.mod_id, title: needTitle, confidence: e.confidence, why: e.why });
+        }
+      }
+    }
+    const { order, cycles } = topoOrder(current, edges);
+    const moved = order
+      .map((id, to) => ({ id, title: this.store.getMod(id)?.title ?? id, from: current.indexOf(id), to }))
+      .filter(x => x.from !== x.to);
+    if (order.join() !== current.join()) this.store.setPackOrder(packId, order);
+    const unknown = [...missing.keys()].filter(id => !this.store.getMod(id));
+    if (unknown.length) {
+      for (const f of await fetchModDetails(unknown)) {
+        const rec = missing.get(f.id);
+        if (rec) rec.title = f.title;
+      }
+    }
+    return { edges: edges.length, changed: order.join() !== current.join(), moved, cycles, missing: [...missing.entries()].map(([id, m]) => ({ id, ...m })) };
+  }
+
+  /** "This merge mod already includes those two" — bundle claims within one pack. */
+  redundancy(packId: number) {
+    const { mods } = this.packDetail(packId);
+    const parseRaw = (id: string): unknown => {
+      try { return JSON.parse(this.store.getMod(id)?.raw ?? 'null'); } catch { return null; }
+    };
+    return detectRedundant(
+      mods.map(m => ({ id: m.mod_id, title: m.title ?? this.store.getMod(m.mod_id)?.title ?? m.mod_id })),
+      parseRaw,
+      id => this.store.getMod(id)?.title
+    );
+  }
+
+  /** One pass: bundle redundancy (library data) + real file overlaps (cache dirs). */
+  async deepScan(packId: number) {
+    const { mods } = this.packDetail(packId);
+    const targets: { id: string; title: string; dir: string }[] = [];
+    for (const pm of mods) {
+      const f = this.store.modFile(pm.mod_id);
+      if (f && existsSync(f.path)) targets.push({ id: pm.mod_id, title: pm.title ?? '', dir: f.path });
+    }
+    const { auditPackConflicts } = await import('./conflicts.ts');
+    const conflicts = await auditPackConflicts(targets);
+    return { redundancy: this.redundancy(packId), conflicts, scanned: targets.length };
+  }
+
+  /** Read real Victoria 3 crash artifacts and attribute suspect files to pack mods. */
+  async crashReport(packId: number) {
+    const { mods } = this.packDetail(packId);
+    const docs = docsDir(this.store);
+    if (!docs) throw new Error('Victoria 3 documents folder not found (set v3.docs in settings)');
+    const entries: { id: string; title: string; dirPath: string }[] = [];
+    for (const pm of mods) {
+      const safe = (pm.title || pm.mod_id).replace(/[\\/:*?"<>|]/g, '_').slice(0, 80);
+      const deployed = join(docs, 'mod', pm.mod_id + ' ' + safe);
+      const f = this.store.modFile(pm.mod_id);
+      const dirPath = existsSync(deployed) ? deployed : (f && existsSync(f.path) ? f.path : null);
+      if (dirPath) entries.push({ id: pm.mod_id, title: pm.title ?? '', dirPath });
+    }
+    const { huntCulprits } = await import('./crash.ts');
+    return huntCulprits(docs, entries);
   }
 
   /** Fresh Workshop timestamps vs what the library knows; records newer ones. */

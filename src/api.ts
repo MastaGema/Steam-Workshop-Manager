@@ -210,6 +210,10 @@ export function createApi(core: Core, token: string) {
       const { registerProtocol, unregisterProtocol } = await import('./protocol.ts');
       return json(res, 200, body.remove ? await unregisterProtocol() : await registerProtocol());
     }
+    if (seg[1] === 'family' && seg[2] && req.method === 'GET') {
+      const { familyFor } = await import('./family.ts');
+      return json(res, 200, familyFor(core.store, decodeURIComponent(seg[2])));
+    }
     if (path === '/api/cache/prune' && req.method === 'POST') {
       const r = core.pruneCache();
       return json(res, 200, { ...r, freedMb: Math.round(r.freedBytes / 1048576 * 10) / 10 });
@@ -230,6 +234,19 @@ export function createApi(core: Core, token: string) {
       const { mods } = core.packDetail(Number(seg[2]));
       const items = await auditPack(core.store, mods, { gameVersion: body.game_version || undefined, comments: body.comments });
       return json(res, 200, { items, gameVersion: core.store.setting('v3.version') ?? null });
+    }
+    if (seg[1] === 'packs' && seg[3] === 'order' && seg[4] === 'solve' && req.method === 'POST') {
+      const r = await core.solveOrder(Number(seg[2]));
+      return json(res, 200, r);
+    }
+    if (seg[1] === 'packs' && seg[3] === 'redundancy' && req.method === 'POST') {
+      return json(res, 200, { groups: core.redundancy(Number(seg[2])) });
+    }
+    if (seg[1] === 'packs' && seg[3] === 'deepscan' && req.method === 'POST') {
+      return json(res, 200, await core.deepScan(Number(seg[2])));
+    }
+    if (seg[1] === 'packs' && seg[3] === 'crash' && req.method === 'POST') {
+      return json(res, 200, await core.crashReport(Number(seg[2])));
     }
     if (seg[1] === 'packs' && seg[3] === 'readiness' && req.method === 'GET') {
       return json(res, 200, core.packReadiness(Number(seg[2])));

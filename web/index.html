@@ -72,6 +72,7 @@
 
   <section id="view-library" hidden>
     <h1>Library</h1>
+    <div id="lib-family" hidden></div>
     <table id="lib-table">
       <thead><tr><th>Title</th><th>ID</th><th>Game</th><th>Updated</th><th></th></tr></thead>
       <tbody></tbody>
@@ -114,6 +115,9 @@
         <button id="pack-queue" class="ghost">Download</button>
         <button id="pack-check" class="ghost">Check updates</button>
         <button id="pack-audit-btn" class="ghost">Audit</button>
+        <button id="pack-order-btn" class="ghost">Auto-order</button>
+        <button id="pack-deep-btn" class="ghost">Deep scan</button>
+        <button id="pack-crash-btn" class="ghost">Crash hunt</button>
         <button id="pack-launcher-on" class="ghost">Enable in launcher</button>
         <button id="pack-launcher-off" class="ghost">Disable in launcher</button>
         <button id="pack-apply">Apply to Victoria 3</button>
@@ -124,6 +128,9 @@
     <p id="pack-missing" hidden></p>
     <p id="pack-updates" hidden></p>
     <div id="pack-audit" hidden></div>
+    <div id="pack-order" hidden></div>
+    <div id="pack-deep" hidden></div>
+    <div id="pack-crash" hidden></div>
     <div id="queue-box" hidden>
       <div id="queue-status"></div>
       <pre id="queue-logs"></pre>

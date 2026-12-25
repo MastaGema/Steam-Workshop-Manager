@@ -106,7 +106,7 @@ button.danger { color: var(--red); }
 #pack-updates { font-size: .85rem; color: #ffd479; background: #20242c; border: 1px solid #3a4150; border-radius: 6px; padding: .6rem .8rem; }
 
 /* audit */
-#pack-audit { margin: .6rem 0; border: 1px solid #3a4150; border-radius: 8px; overflow: hidden; }
+#pack-audit, #pack-order, #pack-deep, #pack-crash { margin: .6rem 0; border: 1px solid #3a4150; border-radius: 8px; overflow: hidden; }
 .au-head { padding: .55rem .8rem; background: #1a202a; font-size: .85rem; color: #c8d2e0; border-bottom: 1px solid #3a4150; }
 .au-row { display: flex; gap: .6rem; padding: .5rem .8rem; border-bottom: 1px solid #232a35; font-size: .85rem; }
 .au-row:last-child { border-bottom: none; }
