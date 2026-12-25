@@ -202,6 +202,14 @@ export function createApi(core: Core, token: string) {
       return json(res, 200, { started: true });
     }
     if (path === '/api/queue/clear' && req.method === 'POST') { core.store.queueClear(); return json(res, 200, { ok: true }); }
+    if (path === '/api/protocol' && req.method === 'GET') {
+      const { protocolRegistered } = await import('./protocol.ts');
+      return json(res, 200, { registered: await protocolRegistered() });
+    }
+    if (path === '/api/protocol' && req.method === 'POST') {
+      const { registerProtocol, unregisterProtocol } = await import('./protocol.ts');
+      return json(res, 200, body.remove ? await unregisterProtocol() : await registerProtocol());
+    }
     if (path === '/api/cache/prune' && req.method === 'POST') {
       const r = core.pruneCache();
       return json(res, 200, { ...r, freedMb: Math.round(r.freedBytes / 1048576 * 10) / 10 });
@@ -216,6 +224,12 @@ export function createApi(core: Core, token: string) {
       const r = await core.checkUpdates(Number(seg[2]));
       const queued = (body.refetch && r.updates.length) ? core.preparePack(Number(seg[2])) : undefined;
       return json(res, 200, { ...r, queued });
+    }
+    if (seg[1] === 'packs' && seg[3] === 'audit' && req.method === 'POST') {
+      const { auditPack } = await import('./audit.ts');
+      const { mods } = core.packDetail(Number(seg[2]));
+      const items = await auditPack(core.store, mods, { gameVersion: body.game_version || undefined, comments: body.comments });
+      return json(res, 200, { items, gameVersion: core.store.setting('v3.version') ?? null });
     }
     if (seg[1] === 'packs' && seg[3] === 'readiness' && req.method === 'GET') {
       return json(res, 200, core.packReadiness(Number(seg[2])));

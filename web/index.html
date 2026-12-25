@@ -90,11 +90,17 @@
       <label><span>SteamCMD path</span><input id="set-steamcmd" type="text" placeholder="auto-detect"></label>
       <label><span>Steam root folder</span><input id="set-steamroot" type="text" placeholder="auto-detect"></label>
       <label><span>Victoria 3 documents folder</span><input id="set-v3docs" type="text" placeholder="auto-detect"></label>
+      <label><span>Victoria 3 game version <em class="muted">(enables audit comparisons — e.g. 1.15.2)</em></span><input id="set-gamever" type="text" placeholder="unknown"></label>
     </div>
     <div class="set-foot">
       <button id="set-save">Save</button>
       <button id="set-detect" class="ghost">Refresh detected paths</button>
       <button id="set-prune" class="ghost">Sweep cache</button>
+    </div>
+    <div class="set-foot">
+      <button id="set-proto-reg" class="ghost">Enable swm:// links</button>
+      <button id="set-proto-del" class="ghost">Remove swm:// links</button>
+      <span id="set-proto-status" class="muted"></span>
     </div>
     <p id="set-status" class="muted"></p>
     <div id="set-detected" class="detected"></div>
@@ -107,6 +113,7 @@
       <div class="pack-actions">
         <button id="pack-queue" class="ghost">Download</button>
         <button id="pack-check" class="ghost">Check updates</button>
+        <button id="pack-audit-btn" class="ghost">Audit</button>
         <button id="pack-launcher-on" class="ghost">Enable in launcher</button>
         <button id="pack-launcher-off" class="ghost">Disable in launcher</button>
         <button id="pack-apply">Apply to Victoria 3</button>
@@ -116,6 +123,7 @@
     </div>
     <p id="pack-missing" hidden></p>
     <p id="pack-updates" hidden></p>
+    <div id="pack-audit" hidden></div>
     <div id="queue-box" hidden>
       <div id="queue-status"></div>
       <pre id="queue-logs"></pre>

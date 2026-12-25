@@ -104,3 +104,14 @@ button.danger { color: var(--red); }
 .set-foot { display: flex; gap: .6rem; margin-bottom: 1rem; }
 .detected { font-size: .85rem; color: #aab4c2; display: grid; gap: .35rem; max-width: 760px; }
 #pack-updates { font-size: .85rem; color: #ffd479; background: #20242c; border: 1px solid #3a4150; border-radius: 6px; padding: .6rem .8rem; }
+
+/* audit */
+#pack-audit { margin: .6rem 0; border: 1px solid #3a4150; border-radius: 8px; overflow: hidden; }
+.au-head { padding: .55rem .8rem; background: #1a202a; font-size: .85rem; color: #c8d2e0; border-bottom: 1px solid #3a4150; }
+.au-row { display: flex; gap: .6rem; padding: .5rem .8rem; border-bottom: 1px solid #232a35; font-size: .85rem; }
+.au-row:last-child { border-bottom: none; }
+.au-icon { font-weight: 700; width: 1.2rem; text-align: center; flex: none; }
+.au-row.ok .au-icon { color: #7ee2a0; }
+.au-row.warn .au-icon { color: #ffd479; }
+.au-row.problem .au-icon { color: #ff8a8a; }
+.au-reasons { color: #9aa4b2; font-size: .8rem; margin-top: .15rem; }

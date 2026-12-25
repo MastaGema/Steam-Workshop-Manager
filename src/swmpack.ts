@@ -47,7 +47,8 @@ export function swmPackFilename(name: string): string {
 
 /** swm:// links: swm://add-mod/<id> and swm://import-pack/<base64url(json)> */
 export function parseSwmUrl(url: string): { kind: 'add-mod'; id: string } | { kind: 'import-pack'; pack: SwmPack } | null {
-  const m = url.trim().match(/^swm:\/\/(add-mod|import-pack)\/(.+)$/i);
+  // Browsers may append a trailing slash to protocol-handler URLs.
+  const m = url.trim().replace(/\/+$/, '').match(/^swm:\/\/(add-mod|import-pack)\/(.+)$/i);
   if (!m) return null;
   const rest = m[2]!;
   if (m[1]!.toLowerCase() === 'add-mod') {

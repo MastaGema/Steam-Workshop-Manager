@@ -66,6 +66,7 @@ async function openPack(id) {
   const detail = await api('/packs/' + id);
   currentPack = detail;
   $('#pack-updates').hidden = true;
+  $('#pack-audit').hidden = true;
   $('#pack-name').textContent = detail.pack.name;
   $('#pack-mods').innerHTML = detail.mods.map((m, i) => `
     <li data-mod="${esc(m.mod_id)}">
@@ -188,8 +189,28 @@ $('#pack-check').onclick = async () => {
   btn.disabled = false; btn.textContent = 'Check updates';
 };
 
-async function launcherToggle(enabled) {
+const AUDIT_ICON = { ok: '✓', warn: '⚠', problem: '✗' };
+$('#pack-audit-btn').onclick = async () => {
   if (!currentPack) return;
+  const btn = $('#pack-audit-btn');
+  btn.disabled = true; btn.textContent = 'Auditing…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/audit`, { method: 'POST', body: JSON.stringify({}) });
+    const box = $('#pack-audit');
+    box.hidden = false;
+    const head = r.gameVersion
+      ? `Audit vs Victoria 3 ${esc(r.gameVersion)} — ${r.items.filter(i => i.status !== 'ok').length} of ${r.items.length} flagged`
+      : `Audit — game version not set in Settings, so version claims were not compared`;
+    box.innerHTML = `<div class="au-head">${head}</div>` + r.items.map(i => `
+      <div class="au-row ${i.status}">
+        <span class="au-icon">${AUDIT_ICON[i.status]}</span>
+        <div><b>${esc(i.title)}</b><div class="au-reasons">${i.reasons.map(esc).join(' · ')}</div></div>
+      </div>`).join('');
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Audit';
+};
+
+async function launcherToggle(enabled) {  if (!currentPack) return;
   try {
     const r = await api(`/packs/${currentPack.pack.id}/launcher`, { method: 'POST', body: JSON.stringify({ enabled }) });
     toast(`${enabled ? 'Enabled' : 'Disabled'} ${r.toggled} mod(s) in playset "${r.playset}"${r.added ? ` (${r.added} newly registered)` : ''}`);
@@ -358,7 +379,8 @@ const SET_KEYS = {
   'download.engine': '#set-download-engine',
   'steamcmd.path': '#set-steamcmd',
   'steam.root': '#set-steamroot',
-  'v3.docs': '#set-v3docs'
+  'v3.docs': '#set-v3docs',
+  'v3.version': '#set-gamever'
 };
 
 async function loadSettings() {
@@ -366,7 +388,7 @@ async function loadSettings() {
     const s = await api('/settings');
     for (const [key, sel] of Object.entries(SET_KEYS)) $(sel).value = s[key] ?? '';
     $('#set-status').textContent = '';
-    await showDetected();
+    await Promise.all([showDetected(), loadProto()]);
   } catch (e) { $('#set-status').textContent = e.message; }
 }
 
@@ -392,6 +414,20 @@ $('#set-save').onclick = async () => {
   } catch (e) { $('#set-status').textContent = e.message; }
 };
 $('#set-detect').onclick = () => { showDetected(); };
+async function loadProto() {
+  try {
+    const p = await api('/protocol');
+    $('#set-proto-status').textContent = p.registered ? 'swm:// links are enabled on this PC' : 'swm:// links not enabled (browser buttons fall back to copy)';
+  } catch { $('#set-proto-status').textContent = ''; }
+}
+$('#set-proto-reg').onclick = async () => {
+  try { const r = await api('/protocol', { method: 'POST', body: JSON.stringify({}) }); toast(r.detail, !r.ok); loadProto(); }
+  catch (e) { toast(e.message, true); }
+};
+$('#set-proto-del').onclick = async () => {
+  try { const r = await api('/protocol', { method: 'POST', body: JSON.stringify({ remove: true }) }); toast(r.detail, !r.ok); loadProto(); }
+  catch (e) { toast(e.message, true); }
+};
 $('#set-prune').onclick = async () => {
   try {
     const r = await api('/cache/prune', { method: 'POST', body: JSON.stringify({}) });
