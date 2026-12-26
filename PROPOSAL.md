@@ -129,7 +129,7 @@ One file on GitHub — a public list of community packs and shared notes. No ser
 
 *Wave 2 — the brain:* update audit + badges + Fix-pack (incl. file-level staleness: moved/missing files, silent reverts, duplicate event IDs) · description mining at library scope → family view, redundancy check, conflict warnings · mirror adapter (Playwright persistent profile) unlocking historical-version retrieval and deleted-mod fetch · load-order engine (weighted preference solver + confidence preview; required-items + pins + presets + description signals) · personal community notes
 
-*Wave 3 — the edges:* DLC check via `game_data.json` · i18n skeleton · packaged Windows release on GitHub
+*Wave 3 — the edges:* DLC check via `game_data.json` · packaged Windows release on GitHub
 
 *v1.1 — optional:* MV3 capture extension (three buttons), once the local API freezes.
 

@@ -83,6 +83,18 @@ button.danger { color: var(--red); }
 .badge { font-size: 11px; border-radius: 20px; padding: 2px 9px; white-space: nowrap; }
 .badge.pin { background: #2a3a2e; color: #8fc99a; }
 .badge.local { background: #3a2a2a; color: #d99a8f; }
+.badge.v-ok { background: #21361f; color: var(--ok); }
+.badge.v-bad { background: #3a2a2a; color: #e5534b; }
+.badge.v-claim { background: #26313d; color: #9fc2e0; }
+.v-note { font-size: 11px; }
+.v-note.ok { color: var(--ok); }
+.v-note.bad { color: #e5534b; }
+#launch-menu { position: absolute; z-index: 90; min-width: 270px; max-width: 340px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); }
+.lm-item { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--text); padding: 7px 10px; border-radius: 8px; cursor: pointer; font: inherit; }
+.lm-item:hover { background: var(--panel2); }
+.lm-item.off { opacity: .45; cursor: default; }
+.lm-item.off:hover { background: none; }
+.lm-item .lm-detail { display: block; font-size: 11.5px; color: var(--dim); }
 .mod-actions { display: flex; gap: 5px; }
 .mod-actions button { padding: 3px 9px; font-size: 13px; background: transparent; }
 #pack-missing { color: var(--red); font-size: 13px; }

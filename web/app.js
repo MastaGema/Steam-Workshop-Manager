@@ -57,6 +57,7 @@ function renderLibrary() {
       <td class="row-actions">
         <select class="add-to"><option value="">add to pack…</option>${packs.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select>
         <button class="ghost" data-family="${esc(m.id)}">family</button>
+        <button class="ghost" data-aspack="${esc(m.id)}" title="Rebuild the pack carried inside this mod (needs it downloaded)">as pack</button>
         <button class="danger ghost" data-remove="${esc(m.id)}">remove</button>
       </td>
     </tr>`).join('') || '<tr><td colspan="5" class="empty">Nothing tracked yet.</td></tr>';
@@ -73,8 +74,12 @@ async function openPack(id) {
   $('#pack-deep').hidden = true;
   $('#pack-crash').hidden = true;
   $('#pack-notes').hidden = true;
+  $('#pack-share').hidden = true;
+  $('#pack-compat').hidden = true;
   $('#pack-name').textContent = detail.pack.name;
   $('#pack-apply').textContent = 'Apply to ' + (GAME_NAMES[detail.pack.appid] ?? 'the game');
+  $('#pack-launch-btn').textContent = 'Launch ' + (GAME_NAMES[detail.pack.appid] ?? 'game') + ' ▾';
+  $('#launch-menu').hidden = true;
   $('#pack-mods').innerHTML = detail.mods.map((m, i) => `
     <li data-mod="${esc(m.mod_id)}">
       <div class="mod-line">
@@ -160,6 +165,23 @@ $('#swmpack-file').onchange = async e => {
 
 $('#pack-export').onclick = () => {
   if (currentPack) location.href = `/api/packs/${currentPack.pack.id}/export?swm_token=${token}`;
+};
+$('#pack-share-btn').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-share-btn');
+  btn.disabled = true; btn.textContent = 'Building…';
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/packmod`, { method: 'POST', body: JSON.stringify({}) });
+    const box = $('#pack-share');
+    box.hidden = false;
+    box.innerHTML = `<div class="au-head">Pack mod built — upload it once, and the pack travels with it</div>
+      <div class="au-row ok"><span class="au-icon">📦</span><div>Folder: <b>${esc(r.dir)}</b>
+        <div class="au-reasons">Contains the pack manifest + README with the full mod list. <a class="ghost-link" href="/api/packs/${currentPack.pack.id}/packmod/zip?swm_token=${token}">Download as .zip</a></div></div></div>
+      <div class="au-row ok"><span class="au-icon">🔗</span><div>If the upload tool offers dependencies / required items, use these:
+        <div class="au-reasons">${r.links.map(l => esc(l)).join('<br>')}</div></div></div>
+      <div class="au-row warn"><span class="au-icon">ℹ</span><div>Anyone with SWM (you on another PC too) pastes the uploaded mod's link, then presses <b>as pack</b> in the Library — order, pins and notes come back with it.</div></div>`;
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Share as mod';
 };
 $('#pack-queue').onclick = async () => {
   if (!currentPack) return;
@@ -253,6 +275,32 @@ $('#pack-deep-btn').onclick = async () => {
     box.innerHTML = `<div class="au-head">Deep scan — ${r.scanned} downloaded mod folder(s) compared${r.redundancy.length ? `, ${r.redundancy.length} redundancy group(s)` : ''}${r.conflicts.length ? `, ${r.conflicts.length} overlap(s)` : ''}${(r.noteHints ?? []).length ? `, ${(r.noteHints ?? []).length} note-based break(s)` : ''}</div>` + rows.join('');
   } catch (e) { toast(e.message, true); }
   btn.disabled = false; btn.textContent = 'Deep scan';
+};
+
+$('#pack-compat-btn').onclick = async () => {
+  if (!currentPack) return;
+  const btn = $('#pack-compat-btn');
+  btn.disabled = true; btn.textContent = 'Building…';
+  const box = $('#pack-compat');
+  try {
+    const r = await api(`/packs/${currentPack.pack.id}/compat`, { method: 'POST', body: JSON.stringify({}) });
+    let html;
+    if (!r.created) {
+      html = `<div class="au-row ok"><span class="au-icon">✓</span><div>${esc(r.reason ?? 'Nothing to merge — no overlapping content files.')}</div></div>`;
+    } else {
+      const rows = [`<div class="au-row ok"><span class="au-icon">✓</span><div><b>${r.mergedFiles}</b> shadowed file(s) merged into <b>${esc(r.dir)}</b>. The patch mod <b>${esc(r.title)}</b> is now the LAST mod in the pack, so its merged copies win.</div></div>`];
+      for (const m of (r.manual ?? [])) {
+        rows.push(`<div class="au-row warn"><span class="au-icon">⚠</span><div><b>${esc(m.relPath)}</b><div class="au-reasons">both mods define: ${esc(m.keys.slice(0, 12).join(', '))}${m.keys.length > 12 ? ` (+${m.keys.length - 12} more)` : ''} — the later mod's copy was kept; edit that file inside the patch folder to combine both.</div></div></div>`);
+      }
+      if (r.skipped) rows.push(`<div class="au-row ok"><span class="au-icon">ℹ</span><div>${r.skipped} duplicate file(s) skipped (binary images/sounds or stale scan results).</div></div>`);
+      html = `<div class="au-head">Compat patch — details in COMPAT-REPORT.md inside the patch folder</div>` + rows.join('');
+      toast('Compat patch added to the pack — press Apply');
+    }
+    const packId = currentPack.pack.id;
+    await openPack(packId);
+    box.innerHTML = html; box.hidden = false;
+  } catch (e) { toast(e.message, true); }
+  btn.disabled = false; btn.textContent = 'Compat patch';
 };
 
 $('#pack-crash-btn').onclick = async () => {
@@ -477,6 +525,16 @@ $('#lib-table').addEventListener('click', async e => {
     } catch (err) { toast(err.message, true); }
     return;
   }
+  const ap = e.target?.dataset?.aspack;
+  if (ap) {
+    try {
+      const out = await api('/mods/' + ap + '/as-pack', { method: 'POST' });
+      await refreshLists();
+      openPack(out.pack.id);
+      toast(`Pack “${out.pack.name}” rebuilt — ${out.added} mods${out.missing.length ? ', ' + out.missing.length + ' gone from Steam' : ''}${out.notesApplied ? ', ' + out.notesApplied + ' notes' : ''}`);
+    } catch (err) { toast(err.message, true); }
+    return;
+  }
   const id = e.target?.dataset?.remove;
   if (id && confirm('Remove this mod from the library?')) {
     await api('/mods/' + id, { method: 'DELETE' });
@@ -504,23 +562,60 @@ function swap(arr, i, j) { const a = [...arr]; [a[i], a[j]] = [a[j], a[i]]; retu
 let brPage = 1, brTotalPages = 1, brItems = [];
 const fmtNum = n => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : n ?? '—';
 
+// Version badges: mods claim compatibility in their title/description ("1.15", "for 1.14.3").
+const VER_KEY = { 529340: 'v3', 3450310: 'eu5', 394360: 'hoi4', 236850: 'eu4', 281990: 'stellaris' };
+let gameVersCache = null;
+async function ensureGameVers() {
+  if (!gameVersCache) { try { gameVersCache = await api('/settings'); } catch { gameVersCache = {}; } }
+  const k = VER_KEY[$('#br-game').value];
+  return (k && gameVersCache[k + '.version']) || '';
+}
+const fmtUpd = u => { if (u == null || u === '') return null; const d = new Date(typeof u === 'number' ? u * 1000 : u); return isNaN(d) ? null : d; };
+function claimVer(text) {
+  let best = null;
+  for (const m of (text ?? '').matchAll(/\b([1-9])\.(\d{1,2})(?:\.(\d{1,2}))?\b/g)) {
+    const v = [+m[1], +m[2], +(m[3] ?? 0), m[3] != null];
+    if (!best || v[0] > best[0] || (v[0] === best[0] && (v[1] > best[1] || (v[1] === best[1] && v[2] > best[2])))) best = v;
+  }
+  return best;
+}
+const verLabel = c => `${c[0]}.${c[1]}${c[3] ? '.' + c[2] : ''}`;
+// fit = same major.minor, and an exact patch claim must not exceed the game's patch;
+// a bare "1.15" fits any 1.15.x. Newer claims are a warning, not a pass.
+function verVerdict(c, gv) {
+  const g = String(gv).split('.').map(Number);
+  if (c[0] !== g[0]) return c[0] > g[0] ? 'newer' : 'older';
+  if (c[1] !== g[1]) return c[1] > g[1] ? 'newer' : 'older';
+  if (c[3] && c[2] > (g[2] ?? 0)) return 'newer';
+  return 'fit';
+}
+const verNote = (v, gv) => v === 'fit' ? 'fits your game' : v === 'newer' ? 'needs newer than your ' + gv : 'older than your ' + gv;
+
 async function browseRun() {
   $('#br-grid').innerHTML = '<p class="empty">Loading…</p>';
   try {
+    const gv = await ensureGameVers();
     const out = await api('/browse?appid=' + $('#br-game').value + '&q=' + encodeURIComponent($('#br-q').value.trim()) +
       '&sort=' + $('#br-sort').value + '&p=' + brPage);
     brItems = out.items; brTotalPages = out.totalPages || 1;
-    $('#br-pageinfo').textContent = `page ${out.page} / ${brTotalPages} · ${out.total ?? '?'} mods`;
+    $('#br-pageinfo').textContent = `page ${out.page} / ${brTotalPages} · ${out.total ?? '?'} mods` + (gv ? ` · game ${gv}` : '');
     $('#br-prev').disabled = out.page <= 1;
     $('#br-next').disabled = out.page >= brTotalPages;
-    $('#br-grid').innerHTML = brItems.map(m => `
+    $('#br-grid').innerHTML = brItems.map(m => {
+      const c = claimVer((m.title ?? '') + ' ' + (m.subtitle ?? ''));
+      const upd = fmtUpd(m.updated);
+      const verdict = c && gv ? verVerdict(c, gv) : null;
+      const verHtml = c ? `<div class="card-meta"><span class="badge ${!gv ? 'v-claim' : verdict === 'fit' ? 'v-ok' : 'v-bad'}">${verLabel(c)}</span>${gv ? ` <span class="v-note ${verdict === 'fit' ? 'ok' : 'bad'}">${esc(verNote(verdict, gv))}</span>` : ''}</div>` : '';
+      return `
       <div class="card bcard" data-bid="${esc(m.id)}">
         ${m.previewUrl ? `<img loading="lazy" src="${esc(m.previewUrl)}" alt="">` : ''}
         <div class="card-title ell">${esc(m.title)}</div>
         <div class="card-meta dim">${esc(m.author ?? '')}</div>
         <div class="card-meta">★ ${fmtNum(m.subscriptions)} subs${m.votes != null ? ' · ' + fmtNum(m.votes) + ' votes' : ''}</div>
-        <div class="card-meta dim">${m.updated ? 'updated ' + new Date(m.updated * 1000).toLocaleDateString() : ''}</div>
-      </div>`).join('') || '<p class="empty">Nothing found.</p>';
+        <div class="card-meta dim">${upd ? 'updated ' + upd.toLocaleDateString() : ''}</div>
+        ${verHtml}
+      </div>`;
+    }).join('') || '<p class="empty">Nothing found.</p>';
   } catch (e) { $('#br-grid').innerHTML = `<p class="empty">Browse failed: ${esc(e.message)}</p>`; }
 }
 
@@ -542,7 +637,15 @@ async function openBrowseDetail(id) {
   document.querySelector('.br-pager').style.display = 'none';
   $('#br-detail').hidden = false;
   $('#br-d-title').textContent = item?.title ?? id;
-  $('#br-d-meta').textContent = item ? `${item.author ?? ''} · ${fmtNum(item.subscriptions)} subscriptions · ${fmtNum(item.votes)} votes${item.updated ? ' · updated ' + new Date(item.updated * 1000).toLocaleDateString() : ''}` : '';
+  if (item) {
+    const upd = fmtUpd(item.updated);
+    const c = claimVer((item.title ?? '') + ' ' + (item.subtitle ?? ''));
+    const gv = await ensureGameVers();
+    const verdict = c && gv ? verVerdict(c, gv) : null;
+    $('#br-d-meta').textContent = `${item.author ?? ''} · ${fmtNum(item.subscriptions)} subscriptions · ${fmtNum(item.votes)} votes` +
+      (upd ? ` · updated ${upd.toLocaleDateString()}` : '') +
+      (c ? ` · claims ${verLabel(c)}${gv ? ` (${verNote(verdict, gv)})` : ''}` : '');
+  } else $('#br-d-meta').textContent = '';
   $('#br-d-steam').href = 'https://steamcommunity.com/sharedfiles/filedetails/?id=' + id;
   $('#br-d-shots').innerHTML = ''; $('#br-d-desc').textContent = 'Loading details…'; $('#br-d-comments').innerHTML = '';
   $('#br-d-pack').dataset.mod = id;
@@ -572,6 +675,43 @@ $('#br-d-pack').addEventListener('change', async e => {
   e.target.value = '';
 });
 
+// ---- launch menu (game, launcher, folders, per-game extras) ----
+
+async function openLaunchMenu(btn, appid) {
+  const menu = $('#launch-menu');
+  if (!menu.hidden && menu.dataset.appid === String(appid)) { menu.hidden = true; return; }
+  try {
+    const { actions } = await api('/launch/' + appid);
+    menu.innerHTML = actions.map(a => `
+      <button class="lm-item${a.available ? '' : ' off'}" data-act="${esc(a.id)}" data-avail="${a.available ? 1 : 0}" ${a.available ? '' : 'disabled'}>
+        ${esc(a.label)}${a.available ? '' : `<span class="lm-detail">${esc(a.detail)}</span>`}
+      </button>`).join('');
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 300)) + 'px';
+    menu.style.top = (r.bottom + window.scrollY + 6) + 'px';
+    menu.dataset.appid = String(appid);
+    menu.hidden = false;
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#launch-menu').addEventListener('click', async e => {
+  const it = e.target.closest('.lm-item');
+  if (!it || it.dataset.avail !== '1') return;
+  try {
+    const r = await api('/launch/' + $('#launch-menu').dataset.appid, { method: 'POST', body: JSON.stringify({ action: it.dataset.act }) });
+    toast(`${r.game}: ${r.did}`);
+  } catch (err) { toast(err.message, true); }
+  $('#launch-menu').hidden = true;
+});
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('#launch-menu') && !e.target.closest('[data-lm]')) $('#launch-menu').hidden = true;
+});
+
+$('#pack-launch-btn').onclick = e => {
+  if (currentPack) openLaunchMenu(e.currentTarget, currentPack.pack.appid);
+};
+
 // ---- settings ----
 const SET_KEYS = {
   'download.engine': '#set-download-engine',
@@ -579,6 +719,9 @@ const SET_KEYS = {
   'steam.root': '#set-steamroot',
   'v3.docs': '#set-v3docs',
   'v3.version': '#set-gamever',
+  'v3.exe': '#set-v3exe',
+  'eu5.exe': '#set-eu5exe',
+  'stellaris.exe': '#set-stellarisexe',
   'eu5.docs': '#set-eu5docs',
   'eu5.version': '#set-eu5ver'
 };
@@ -598,6 +741,7 @@ async function showDetected() {
     const gameRows = await Promise.all(Object.values(st.games || {}).map(async (g) => {
       const lz = await api('/launcher?appid=' + g.appid);
       return `<div>${esc(g.name)} docs: <b>${esc(g.docs || 'not found')}</b>${g.running ? ' — <b>game is running</b>, close it before Apply' : ''}
+        <button class="ghost" data-lm data-lm-appid="${esc(g.appid)}">Launch ▾</button>
         <div class="dim">Playset <b>${esc(lz.activePlayset || 'none')}</b>: ${lz.enabledMods} mod(s) enabled${lz.running ? ' — <b>launcher is running</b>' : ''}</div></div>`;
     }));
     $('#set-detected').innerHTML = gameRows.join('') + `
@@ -605,6 +749,11 @@ async function showDetected() {
       <div>SteamCMD: <b>${esc(st.steamcmd || 'not found')}</b></div>`;
   } catch (e) { $('#set-detected').textContent = 'Detection failed: ' + e.message; }
 }
+
+$('#set-detected').addEventListener('click', e => {
+  const b = e.target.closest('[data-lm-appid]');
+  if (b) openLaunchMenu(b, b.dataset.lmAppid);
+});
 
 $('#set-save').onclick = async () => {
   try {
@@ -615,6 +764,12 @@ $('#set-save').onclick = async () => {
   } catch (e) { $('#set-status').textContent = e.message; }
 };
 $('#set-detect').onclick = () => { showDetected(); };
+$('#set-shortcut').onclick = async () => {
+  try {
+    await api('/shortcut', { method: 'POST', body: JSON.stringify({}) });
+    toast('Desktop shortcut created — double-click “Steam Workshop Manager” to launch the app');
+  } catch (e) { toast(e.message, true); }
+};
 async function loadProto() {
   try {
     const p = await api('/protocol');

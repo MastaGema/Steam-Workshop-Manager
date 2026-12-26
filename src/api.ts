@@ -103,6 +103,10 @@ export function createApi(core: Core, token: string) {
         const { pack } = core.packDetail(packId);
         const dir = paths.instance(pack.instance_slug);
         if (existsSync(dir)) moveToTrash(dir);
+        const compatId = 'compat-' + packId;
+        if (core.store.getMod(compatId)) core.store.removeMod(compatId);
+        const compatDir = join(paths.root(), 'compat', String(packId));
+        if (existsSync(compatDir)) moveToTrash(compatDir);
         core.store.deletePack(packId);
         return json(res, 200, { ok: true });
       }
@@ -179,6 +183,13 @@ export function createApi(core: Core, token: string) {
     if (path === '/api/settings' && req.method === 'GET') {
       return json(res, 200, core.store.allSettings());
     }
+    if (seg[1] === 'launch' && seg[2] && /^\d+$/.test(seg[2]) && req.method === 'GET') {
+      return json(res, 200, { actions: core.launchOptions(Number(seg[2])) });
+    }
+    if (seg[1] === 'launch' && seg[2] && /^\d+$/.test(seg[2]) && req.method === 'POST') {
+      try { return json(res, 200, core.doLaunch(Number(seg[2]), String(body.action ?? ''))); }
+      catch (e: any) { return json(res, 400, { error: e?.message ?? String(e) }); }
+    }
     if (path === '/api/settings' && req.method === 'POST') {
       if (typeof body.key !== 'string' || typeof body.value !== 'string') return json(res, 400, { error: 'key and value required' });
       core.store.setSetting(body.key, body.value);
@@ -218,6 +229,25 @@ export function createApi(core: Core, token: string) {
     if (path === '/api/protocol' && req.method === 'POST') {
       const { registerProtocol, unregisterProtocol } = await import('./protocol.ts');
       return json(res, 200, body.remove ? await unregisterProtocol() : await registerProtocol());
+    }
+    if (path === '/api/shortcut' && req.method === 'POST') {
+      const repo = normalize(join(WEB_DIR, '..'));
+      const launcher = join(repo, 'SWM.cmd');
+      if (!existsSync(launcher)) return json(res, 400, { error: 'SWM.cmd is missing next to the app files' });
+      const { execFile } = await import('node:child_process');
+      const psq = (s: string) => s.replace(/'/g, "''"); // PowerShell single-quote escaping
+      const ps = [
+        `$ws = New-Object -ComObject WScript.Shell`,
+        `$lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Steam Workshop Manager.lnk'))`,
+        `$lnk.TargetPath = '${psq(launcher)}'`,
+        `$lnk.WorkingDirectory = '${psq(repo)}'`,
+        `$lnk.Description = 'Steam Workshop Manager'`,
+        `$lnk.Save()`
+      ].join('; ');
+      await new Promise<void>((resolve, reject) =>
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { windowsHide: true },
+          err => err ? reject(new Error('Shortcut failed: ' + err.message)) : resolve()));
+      return json(res, 200, { ok: true, at: launcher });
     }
     if (seg[1] === 'family' && seg[2] && req.method === 'GET') {
       const { familyFor } = await import('./family.ts');
@@ -297,6 +327,25 @@ export function createApi(core: Core, token: string) {
     }
     if (seg[1] === 'packs' && seg[3] === 'readiness' && req.method === 'GET') {
       return json(res, 200, core.packReadiness(Number(seg[2])));
+    }
+    // Pack carried as a real Workshop mod: build folder, offer zip, rebuild from link
+    if (seg[1] === 'packs' && seg[3] === 'packmod' && !seg[4] && req.method === 'POST') {
+      return json(res, 200, await core.exportPackMod(Number(seg[2])));
+    }
+    if (seg[1] === 'packs' && seg[3] === 'packmod' && seg[4] === 'zip' && req.method === 'GET') {
+      const zip = await core.packModZip(Number(seg[2]));
+      const data = readFileSync(zip);
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename="${zip.split(/[\\/]/).pop()}"`
+      });
+      res.end(data); return;
+    }
+    if (seg[1] === 'mods' && seg[2] && seg[3] === 'as-pack' && req.method === 'POST') {
+      return json(res, 200, await core.asPackFromMod(seg[2]));
+    }
+    if (seg[1] === 'packs' && seg[3] === 'compat' && req.method === 'POST') {
+      return json(res, 200, await core.createCompatPatch(Number(seg[2])));
     }
     if (path === '/api/manual' && req.method === 'POST') {
       if (!/^https?:\/\//i.test(String(body.url ?? ''))) return json(res, 400, { error: 'url required' });

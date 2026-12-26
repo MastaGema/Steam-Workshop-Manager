@@ -4,7 +4,7 @@ import { Store } from './db.ts';
 import { Core } from './core.ts';
 import { Queue } from './download/queue.ts';
 import { createApi } from './api.ts';
-import { ensureDirs, openInBrowser, paths } from './platform.ts';
+import { ensureDirs, openAppWindow, openInBrowser, paths } from './platform.ts';
 import { parseSwmUrl } from './swmpack.ts';
 
 const ddIdx = process.argv.indexOf('--data-dir');
@@ -36,6 +36,21 @@ function liveApiInfo(): { port: number; token: string } | null {
   } catch { return null; }
 }
 
+// Double-clicking the launcher twice should open a window, not start a second server.
+if (!handoffUri) {
+  const live = liveApiInfo();
+  if (live) {
+    const up = await fetch(`http://127.0.0.1:${live.port}/api/ping`, { signal: AbortSignal.timeout(700) })
+      .then(r => r.ok).catch(() => false);
+    if (up) {
+      const url = `http://127.0.0.1:${live.port}/#${live.token}`;
+      if (process.env['SWM_NO_BROWSER'] === '1') console.log(`SWM already running: ${url}`);
+      else { if (!openAppWindow(url)) openInBrowser(url); console.log('SWM is already running — opened a window for it.'); }
+      process.exit(0);
+    }
+  }
+}
+
 async function forwardTo(live: { port: number; token: string }, uri: string): Promise<boolean> {
   const res = await fetch(`http://127.0.0.1:${live.port}/api/import`, {
     method: 'POST',
@@ -58,7 +73,7 @@ server.listen(0, '127.0.0.1', () => {
   const url = `http://127.0.0.1:${port}/#${token}`;
   writeFileSync(paths.apiInfo(), JSON.stringify({ port, token, started: new Date().toISOString() }, null, 2));
   console.log(`SWM listening on http://127.0.0.1:${port}  (api info: ${paths.apiInfo()})`);
-  if (process.env['SWM_NO_BROWSER'] !== '1') openInBrowser(url);
+  if (process.env['SWM_NO_BROWSER'] !== '1') { if (!openAppWindow(url)) openInBrowser(url); }
   else console.log(url);
 });
 

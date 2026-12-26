@@ -60,6 +60,28 @@ export function openInBrowser(url: string): void {
   } catch { /* headless/dev: server URL is printed to stdout anyway */ }
 }
 
+/** App-window mode: Edge/Chrome --app gives a real window (no tabs, own taskbar entry). */
+export function openAppWindow(url: string): boolean {
+  if (p !== 'win') return false;
+  const roots = [process.env['PROGRAMFILES(X86)'], process.env['PROGRAMFILES'], process.env['LOCALAPPDATA']]
+    .filter((x): x is string => !!x);
+  const exes = [
+    join('Microsoft', 'Edge', 'Application', 'msedge.exe'),
+    join('Google', 'Chrome', 'Application', 'chrome.exe')
+  ];
+  for (const root of roots) {
+    for (const rel of exes) {
+      const full = join(root, rel);
+      if (!existsSync(full)) continue;
+      try {
+        spawn(full, ['--app=' + url, '--window-size=1440,920'], { detached: true, stdio: 'ignore' }).unref();
+        return true;
+      } catch { /* try next candidate */ }
+    }
+  }
+  return false;
+}
+
 /** Names of currently running processes (case-insensitive), for the game-running guard. */
 export async function runningProcesses(): Promise<string[]> {
   const { execFile } = await import('node:child_process');

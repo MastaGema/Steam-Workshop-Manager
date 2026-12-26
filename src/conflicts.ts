@@ -75,7 +75,7 @@ function parseNamespaces(text: string, out: Set<string>) {
 export function dangerOf(relPath: string): 'high' | 'medium' | 'low' {
   const p = relPath.toLowerCase();
   if (p.startsWith('common/') || p.startsWith('events/')) return 'high';
-  if (p.startsWith('localization')) return 'medium';
+  if (p.startsWith('localization') || p.startsWith('localisation')) return 'medium';
   return 'low'; // gui/, gfx/, sound/, interface/, everything else
 }
 

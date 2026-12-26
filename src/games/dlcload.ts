@@ -17,14 +17,15 @@ export function findOriginalDescriptor(modDir: string): string | null {
 
 function descriptorText(id: string, title: string, deployedDir: string, orig: string | null): string {
   const fwd = deployedDir.replace(/\\/g, '/');
+  const rid = /^\d+$/.test(id) ? `remote_file_id="${id}"\n` : ''; // local mods (compat patches) have no workshop id
   if (orig) {
     let t = readFileSync(orig, 'utf8');
     if (/^\s*path\s*=\s*"[^"]*"\s*$/im.test(t)) t = t.replace(/^(\s*path\s*=\s*)"[^"]*"/im, `$1"${fwd}"`);
     else t += `\npath="${fwd}"\n`;
-    if (!/remote_file_id\s*=/i.test(t)) t += `remote_file_id="${id}"\n`;
+    if (rid && !/remote_file_id\s*=/i.test(t)) t += rid;
     return t;
   }
-  return `name="${title.replace(/"/g, "'")}"\npicture="thumbnail.png"\npath="${fwd}"\nsupported_version=""\nremote_file_id="${id}"\n`;
+  return `name="${title.replace(/"/g, "'")}"\npicture="thumbnail.png"\npath="${fwd}"\nsupported_version=""\n${rid}`;
 }
 
 export function writeDlcLoad(

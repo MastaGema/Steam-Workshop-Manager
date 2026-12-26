@@ -107,6 +107,9 @@
       <label><span>Steam root folder</span><input id="set-steamroot" type="text" placeholder="auto-detect"></label>
       <label><span>Victoria 3 documents folder</span><input id="set-v3docs" type="text" placeholder="auto-detect"></label>
       <label><span>Victoria 3 game version <em class="muted">(enables audit comparisons — e.g. 1.15.2)</em></span><input id="set-gamever" type="text" placeholder="unknown"></label>
+      <label><span>Victoria 3 game exe <em class="muted">(needed only for non-Steam installs, e.g. Game Pass — for the Launch button)</em></span><input id="set-v3exe" type="text" placeholder="auto-detect via Steam"></label>
+      <label><span>EU5 game exe <em class="muted">(same — for the Launch button)</em></span><input id="set-eu5exe" type="text" placeholder="auto-detect via Steam"></label>
+      <label><span>Stellaris game exe <em class="muted">(same — for the Launch button)</em></span><input id="set-stellarisexe" type="text" placeholder="auto-detect via Steam"></label>
       <label><span>Europa Universalis V documents folder</span><input id="set-eu5docs" type="text" placeholder="auto-detect"></label>
       <label><span>EU5 game version <em class="muted">(e.g. 1.2.3)</em></span><input id="set-eu5ver" type="text" placeholder="unknown"></label>
     </div>
@@ -119,6 +122,10 @@
       <button id="set-proto-reg" class="ghost">Enable swm:// links</button>
       <button id="set-proto-del" class="ghost">Remove swm:// links</button>
       <span id="set-proto-status" class="muted"></span>
+    </div>
+    <div class="set-foot">
+      <button id="set-shortcut" class="ghost">Create desktop shortcut</button>
+      <span class="muted">Runs SWM as its own app window via SWM.cmd.</span>
     </div>
     <p id="set-status" class="muted"></p>
     <div id="set-detected" class="detected"></div>
@@ -134,12 +141,15 @@
         <button id="pack-audit-btn" class="ghost">Audit</button>
         <button id="pack-order-btn" class="ghost">Auto-order</button>
         <button id="pack-deep-btn" class="ghost">Deep scan</button>
+        <button id="pack-compat-btn" class="ghost">Compat patch</button>
         <button id="pack-crash-btn" class="ghost">Crash hunt</button>
         <button id="pack-notes-btn" class="ghost">Notes</button>
         <button id="pack-launcher-on" class="ghost">Enable in launcher</button>
         <button id="pack-launcher-off" class="ghost">Disable in launcher</button>
         <button id="pack-apply">Apply to Victoria 3</button>
+        <button id="pack-launch-btn" class="ghost" data-lm>Launch ▾</button>
         <button id="pack-export">Export .swmpack</button>
+        <button id="pack-share-btn" class="ghost">Share as mod</button>
         <button id="pack-delete" class="danger ghost">Delete</button>
       </div>
     </div>
@@ -150,6 +160,8 @@
     <div id="pack-deep" hidden></div>
     <div id="pack-crash" hidden></div>
     <div id="pack-notes" hidden></div>
+    <div id="pack-share" hidden></div>
+    <div id="pack-compat" hidden></div>
     <div id="queue-box" hidden>
       <div id="queue-status"></div>
       <pre id="queue-logs"></pre>
@@ -159,6 +171,7 @@
 </main>
 
 <div id="toast" hidden></div>
+<div id="launch-menu" hidden></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

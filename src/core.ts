@@ -3,7 +3,7 @@ import { join, normalize } from 'node:path';
 import { Store, type Mod, type Pack } from './db.ts';
 import { parseWorkshopRef, fetchModDetails, expandCollection, isCollection, type WorkshopMod } from './workshop.ts';
 import { buildSwmPack, type SwmPack } from './swmpack.ts';
-import { paths, slugify } from './platform.ts';
+import { moveToTrash, paths, slugify } from './platform.ts';
 import { applyModList, docsDir, gameForAppid, gameRunning, gameStatus, GAMES } from './games/paradox.ts';
 import type { Game } from './games/paradox.ts';
 import { installMod, findModRoot, extractArchive, dirSize } from './download/install.ts';
@@ -11,6 +11,8 @@ import { mineDeps, topoOrder } from './order.ts';
 import { detectRedundant } from './redundancy.ts';
 import { JsonNotesStore, notesToConflictHints, notesToOrderEdges, parseQuickNote, type ModNote } from './notes.ts';
 import { profileSummary, SaveAssignments } from './profiles.ts';
+import { buildCompatPatch, type PatchMod } from './compat.ts';
+import { launchOptions as planLaunchOptions, doLaunch as execLaunch } from './launch.ts';
 import { downloadResumable } from './download/http.ts';
 import type { Queue } from './download/queue.ts';
 
@@ -261,6 +263,48 @@ export class Core {
     return { redundancy: this.redundancy(packId), conflicts, scanned: targets.length, noteHints: notesToConflictHints(this.notesStore().list(), id => ids.has(id)) };
   }
 
+  /**
+   * Fix file shadowing: for every dangerous duplicated file path in the pack, merge
+   * all copies (load order: later mod wins shared entries) into a local patch mod
+   * that is added to the pack LAST. Genuinely clashing keys are reported, not guessed.
+   */
+  async createCompatPatch(packId: number) {
+    const { pack, mods } = this.packDetail(packId);
+    const id = 'compat-' + packId;
+    const dirs: PatchMod[] = [];
+    mods.forEach((m, i) => {
+      if (m.mod_id === id) return; // never merge our own previous patch back in
+      const f = this.store.modFile(m.mod_id);
+      if (f && existsSync(f.path)) dirs.push({ id: m.mod_id, title: m.title ?? m.mod_id, dir: f.path, order: i });
+    });
+    // scan only the real mods — the previous patch folder must not count as a conflict source
+    const { auditPackConflicts } = await import('./conflicts.ts');
+    const conflicts = await auditPackConflicts(dirs.map(d => ({ id: d.id, title: d.title, dir: d.dir })));
+    const rels = new Set<string>();
+    for (const c of conflicts) for (const f of c.duplicateFiles) if (f.danger !== 'low') rels.add(f.relPath);
+    if (!rels.size) {
+      // conflicts gone: retire the old patch instead of letting stale merges shadow real mods
+      let removed = false;
+      if (mods.some(m => m.mod_id === id)) { this.store.removeModFromPack(packId, id); removed = true; }
+      if (this.store.getMod(id)) { this.store.removeMod(id); removed = true; }
+      const stale = join(paths.root(), 'compat', String(packId));
+      if (existsSync(stale)) { moveToTrash(stale); removed = true; }
+      return { created: false, reason: 'no overlapping content files', scanned: dirs.length, removed };
+    }
+    const { dir, mergedFiles, skipped, manual } = buildCompatPatch(pack.name, join(paths.root(), 'compat', String(packId)), dirs, [...rels]);
+    const title = `COMPAT PATCH ${pack.name}`;
+    const now = Math.floor(Date.now() / 1000);
+    this.store.upsertMod({
+      id, appid: pack.appid, title, source: 'local', time_created: now, time_updated: now,
+      raw: JSON.stringify({ swm_compat_for: packId, mergedFiles, skipped, manual })
+    });
+    this.store.setModFile(id, pack.appid, 1, dir, 'local', 0);
+    if (!mods.some(m => m.mod_id === id)) this.store.addModToPack(packId, id, null, false);
+    const rest = this.store.packMods(packId).map(m => m.mod_id).filter(x => x !== id);
+    this.store.setPackOrder(packId, [...rest, id]);
+    return { created: true, id, title, dir, mergedFiles, skipped: skipped.length, manual, scanned: dirs.length };
+  }
+
   /** Read real Victoria 3 crash artifacts and attribute suspect files to pack mods. */
   async crashReport(packId: number) {
     const game = this.gameForPack(packId);
@@ -310,6 +354,18 @@ export class Core {
     const out: Record<string, unknown> = {};
     for (const g of GAMES) out[g.key] = gameStatus(this.store, g);
     return out;
+  }
+
+  launchOptions(appid: number) {
+    const game = gameForAppid(appid);
+    if (!game) throw new Error(`no launch support for appid ${appid}`);
+    return planLaunchOptions(this.store, game);
+  }
+
+  doLaunch(appid: number, action: string) {
+    const game = gameForAppid(appid);
+    if (!game) throw new Error(`no launch support for appid ${appid}`);
+    return { game: game.name, did: execLaunch(this.store, game, action) };
   }
 
   // --- community notes ---------------------------------------------------------
@@ -366,6 +422,44 @@ export class Core {
 
   assignSave(save: string, packId: number, note?: string): void { this.savesStore().set(save, packId, note); }
   unassignSave(save: string): boolean { return this.savesStore().delete(save); }
+
+  // --- pack as a Workshop mod ----------------------------------------------------
+
+  async exportPackMod(packId: number) {
+    const { pack, mods } = this.packDetail(packId);
+    const { buildPackMod } = await import('./packmod.ts');
+    return buildPackMod(pack, mods, this.notesStore().list(), join(paths.root(), 'packmods'));
+  }
+
+  /** Zip the built pack mod with the OS archiver (zero deps). Returns the zip path. */
+  async packModZip(packId: number): Promise<string> {
+    const { dir } = await this.exportPackMod(packId);
+    const zip = dir + '.zip';
+    const { execFile } = await import('node:child_process');
+    const psq = (s: string) => s.replace(/'/g, "''"); // PowerShell single-quote escaping
+    await new Promise<void>((resolve, reject) =>
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+        `Compress-Archive -LiteralPath '${psq(dir)}' -DestinationPath '${psq(zip)}' -Force`],
+      { windowsHide: true }, err => err ? reject(new Error('Zipping failed: ' + err.message)) : resolve()));
+    return zip;
+  }
+
+  async asPackFromMod(modId: string) {
+    const f = this.store.modFile(modId);
+    if (!f || !existsSync(f.path)) throw new Error('Download this mod first — the pack data lives inside its files');
+    const { findPackManifest, manifestToSwmPack } = await import('./packmod.ts');
+    const man = findPackManifest(f.path);
+    if (!man) throw new Error('This mod does not carry a SWM pack manifest');
+    const { pack, added, missing } = await this.importSwmPack(manifestToSwmPack(man));
+    let notesApplied = 0;
+    for (const n of man.notes ?? []) {
+      const dup = this.notesStore().list(n.modId).some(x => x.kind === n.kind && x.text === n.text && x.targetId === n.targetId);
+      if (dup) continue;
+      this.notesStore().put(n);
+      notesApplied++;
+    }
+    return { pack, added, missing, notesApplied, packModName: man.name, gameName: man.game.name };
+  }
 
   /** Sweep the cache: stale version copies, staging leftovers, dirs of mods no longer in the library. */
   pruneCache(): { removedDirs: number; freedBytes: number } {
