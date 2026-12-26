@@ -134,6 +134,7 @@ export class Core {
     const paths: string[] = [];
     const absent: string[] = [];
     const entries: { workshopId: string; title: string; dirPath: string; version?: number }[] = [];
+    const descMods: { id: string; title: string; dir: string; srcDir: string }[] = [];
     for (const pm of mods) {
       const f = this.store.modFile(pm.mod_id);
       if (!f || !existsSync(f.path)) { absent.push(pm.title || pm.mod_id); continue; }
@@ -147,10 +148,15 @@ export class Core {
         writeFileSync(marker, want);
       }
       paths.push(dst);
+      descMods.push({ id: pm.mod_id, title: pm.title ?? '', dir: dst, srcDir: f.path });
       if (/^\d+$/.test(pm.mod_id)) entries.push({ workshopId: pm.mod_id, title: safe, dirPath: dst, version: f.version });
     }
     if (absent.length) throw new Error(`Not downloaded yet: ${absent.join(', ')}`);
-    const wrote = game.listFile ? applyModList(this.store, game, paths).wrote : modDir;
+    let wrote = modDir;
+    if (game.dlcLoadFile) {
+      const { writeDlcLoad } = await import('./games/dlcload.ts');
+      wrote = writeDlcLoad(docs, game.dlcLoadFile, descMods).wrote;
+    } else if (game.listFile) wrote = applyModList(this.store, game, paths).wrote;
     // Best-effort: flip the pack's mods on in the launcher's active playset so the game
     // actually loads them. Skip silently when the launcher DB is absent or busy.
     let launcher: string | undefined;

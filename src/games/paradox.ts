@@ -17,6 +17,7 @@ export type Game = {
   procs: string[];         // lowercased exe names while the game runs
   listFile?: string;       // mod-list file in docs, when the game reads one
   playsetsFile?: string;   // playset json (EU5): orderedListMods per playset
+  dlcLoadFile?: string;    // classic scheme (HOI4/EU4): dlc_load.json + mod/*.mod descriptors
 };
 
 const p = platform();
@@ -24,6 +25,8 @@ const p = platform();
 export const GAMES: Game[] = [
   { key: 'v3', appid: 529340, name: 'Victoria 3', docsFolder: 'Victoria 3', procs: ['v3.exe', 'victoria3.exe'], listFile: 'content_load.json' },
   { key: 'eu5', appid: 3450310, name: 'Europa Universalis V', docsFolder: 'Europa Universalis V', procs: ['eu5.exe'], playsetsFile: 'playsets.json' },
+  { key: 'hoi4', appid: 394360, name: 'Hearts of Iron IV', docsFolder: 'Hearts of Iron IV', procs: ['hoi4.exe', 'hoi4_x64.exe'], dlcLoadFile: 'dlc_load.json' },
+  { key: 'eu4', appid: 236850, name: 'Europa Universalis IV', docsFolder: 'Europa Universalis IV', procs: ['eu4.exe', 'eu4_x64.exe'], dlcLoadFile: 'dlc_load.json' },
 ];
 
 export function gameForAppid(appid: number): Game | null {
