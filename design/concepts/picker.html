@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SWM Concept Picker</title>
+<style>
+  :root { --bg:#0f1216; --panel:#171b21; --line:#262c35; --txt:#dbe4ee; --dim:#8b98a8; --accent:#38bdf8; --accent-ink:#06222f; --green:#34d399; --red:#f87171; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:15px/1.45 "Segoe UI",system-ui,sans-serif; }
+  header { position:sticky; top:0; z-index:50; display:flex; align-items:center; gap:12px; padding:12px 20px; background:#10141aee; backdrop-filter:blur(6px); border-bottom:1px solid var(--line); flex-wrap:wrap; }
+  header h1 { font-size:17px; margin:0; }
+  header .hint { color:var(--dim); font-size:13px; }
+  header .sp { flex:1; }
+  button { background:#222a34; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font-size:14px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  button.danger:hover { border-color:var(--red); color:var(--red); }
+  #count { color:var(--green); font-weight:600; font-size:13px; }
+  #count .av { color:var(--red); }
+  main { max-width:1500px; margin:0 auto; padding:20px; display:flex; flex-direction:column; gap:34px; }
+  .concept { background:var(--panel); border:1px solid var(--line); border-radius:14px; overflow:hidden; }
+  .chead { display:flex; align-items:center; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  .chead h2 { font-size:16px; margin:0; }
+  .chead .dna { color:var(--dim); font-size:13px; }
+  .chead .sp { flex:1; }
+  .love { font-size:13px; padding:6px 12px; }
+  .love.on { background:#123528; border-color:var(--green); color:var(--green); }
+  .stage { position:relative; isolation:isolate; }
+  .stage img { display:block; width:100%; height:auto; }
+  .zone { position:absolute; border:2px dashed #ffffff55; border-radius:8px; cursor:pointer; transition:background .12s,border-color .12s; }
+  .zone:hover { border-color:var(--accent); background:#38bdf822; }
+  .zone .tag { position:absolute; top:-2px; left:-2px; background:#0b0e12cc; color:var(--dim); font-size:11px; padding:2px 7px; border-radius:8px 0 8px 0; pointer-events:none; opacity:0; transition:opacity .12s; max-width:92%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .zone:hover .tag, body.labels .zone .tag { opacity:1; }
+  .zone.liked { border:2px solid var(--green); background:#34d3992e; box-shadow:0 0 14px #34d39955 inset; }
+  .zone.liked .tag { opacity:1; background:var(--green); color:#06281c; font-weight:600; }
+  .zone.avoided { border:2px solid var(--red); background:#f871712e; box-shadow:0 0 14px #f8717155 inset; }
+  .zone.avoided .tag { opacity:1; background:var(--red); color:#2a0808; font-weight:600; }
+  .zone .asp { position:absolute; bottom:-2px; right:-2px; background:#0b0e12dd; color:var(--green); font-size:10px; padding:1px 6px; border-radius:8px 0 8px 0; pointer-events:none; max-width:92%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .zone.avoided .asp { color:var(--red); }
+  .note { display:flex; gap:10px; padding:10px 16px; border-top:1px solid var(--line); }
+  .note input { flex:1; background:#10141a; border:1px solid var(--line); border-radius:8px; color:var(--txt); padding:8px 12px; font-size:14px; }
+  .note input:focus { outline:none; border-color:var(--accent); }
+
+  /* drawers */
+  .drawer { position:fixed; right:0; top:0; bottom:0; width:390px; max-width:94vw; background:#10141a; border-left:1px solid var(--line); z-index:60; transform:translateX(100%); transition:transform .18s; display:flex; flex-direction:column; }
+  .drawer.open { transform:none; }
+  .drawer .dhead { display:flex; align-items:center; padding:14px 16px; border-bottom:1px solid var(--line); gap:8px; }
+  .drawer .dhead h2 { font-size:15px; margin:0; flex:1; }
+  .drawer .dbody { flex:1; overflow:auto; padding:14px 16px; }
+  .drawer .dfoot { padding:12px 16px; border-top:1px solid var(--line); display:flex; gap:8px; flex-wrap:wrap; }
+  #summary { font-size:13px; white-space:pre-wrap; color:var(--txt); }
+
+  /* style panel */
+  .sgroup { margin-bottom:16px; }
+  .sgroup > .lbl { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin-bottom:7px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .chip { background:#1b222b; border:1px solid var(--line); color:var(--txt); border-radius:999px; padding:5px 11px; font-size:13px; cursor:pointer; }
+  .chip:hover { border-color:var(--accent); }
+  .chip.on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink); font-weight:600; }
+  .swatches { display:flex; gap:8px; flex-wrap:wrap; }
+  .sw { width:30px; height:30px; border-radius:50%; border:2px solid #ffffff22; cursor:pointer; }
+  .sw.on { border-color:#fff; box-shadow:0 0 0 2px var(--bg),0 0 0 4px currentColor; }
+
+  /* live preview */
+  .preview { --ac:#38bdf8; --acink:#06222f; --acsoft:#38bdf82e; --acglow:#38bdf855; --rad:10px; --pad:12px; --gap:10px;
+    border:1px solid var(--line); border-radius:12px; overflow:hidden; height:210px; display:flex; position:relative; background:#0f1216; margin-bottom:16px; font-family:"Segoe UI",system-ui,sans-serif; }
+  .preview[data-type="serif"] { font-family:Georgia,"Times New Roman",serif; }
+  .preview[data-type="mono"] { font-family:Consolas,"Courier New",monospace; }
+  .preview[data-bg="gradient"] { background:linear-gradient(160deg,#161d27,#0c1015); }
+  .preview[data-bg="textured"] { background:#0f1216 repeating-linear-gradient(45deg,#ffffff06 0 2px,transparent 2px 9px),repeating-linear-gradient(-45deg,#ffffff05 0 2px,transparent 2px 11px); }
+  .preview[data-bg="glow"] { background:radial-gradient(circle at 28% 18%,var(--acglow),transparent 55%),#0d1117; }
+  .pv-nav { background:#0b0e12cc; border-right:1px solid var(--line); display:flex; gap:6px; padding:8px; align-items:center; }
+  .pv-nav .dot { width:16px; height:16px; border-radius:5px; background:var(--acsoft); border:1px solid var(--ac); flex:none; }
+  .pv-nav .nlabel { font-size:10px; color:var(--dim); }
+  .preview[data-layout="sidebar"] { flex-direction:row; }
+  .preview[data-layout="sidebar"] .pv-nav { width:78px; flex-direction:column; align-items:flex-start; }
+  .preview[data-layout="iconrail"] { flex-direction:row; }
+  .preview[data-layout="iconrail"] .pv-nav { width:38px; flex-direction:column; }
+  .preview[data-layout="iconrail"] .nlabel { display:none; }
+  .preview[data-layout="topnav"] { flex-direction:column; }
+  .preview[data-layout="topnav"] .pv-nav { width:100%; height:34px; flex-direction:row; border-right:none; border-bottom:1px solid var(--line); }
+  .preview[data-layout="hybrid"] { flex-direction:column; }
+  .preview[data-layout="hybrid"] .pv-nav { width:100%; height:30px; flex-direction:row; border-right:none; border-bottom:1px solid var(--line); }
+  .pv-main { flex:1; padding:var(--pad); display:flex; flex-direction:column; gap:var(--gap); min-width:0; }
+  .pv-hero { display:flex; align-items:center; gap:10px; }
+  .pv-hero .ht { flex:1; min-width:0; }
+  .pv-hero .ht b { display:block; font-size:14px; color:var(--txt); }
+  .pv-hero .ht span { font-size:10px; color:var(--dim); }
+  .pv-cards { display:flex; gap:var(--gap); flex:1; min-height:0; }
+  .pv-card { flex:1; background:#ffffff08; border:1px solid var(--line); border-radius:var(--rad); padding:var(--pad); display:flex; flex-direction:column; gap:6px; min-width:0; }
+  .pv-card .ct { font-size:11px; color:var(--txt); }
+  .pv-card .cs { font-size:9px; color:var(--dim); flex:1; }
+  .pv-btn { background:var(--ac); color:var(--acink); border:1px solid transparent; border-radius:var(--rad); padding:5px 10px; font-size:11px; font-weight:600; cursor:default; align-self:flex-start; font-family:inherit; }
+  .preview[data-buttons="gradient"] .pv-btn { background:linear-gradient(180deg,var(--ac),var(--acsoft)); }
+  .preview[data-buttons="outlined"] .pv-btn { background:transparent; color:var(--ac); border-color:var(--ac); }
+  .preview[data-buttons="pill"] .pv-btn { border-radius:999px; }
+  .preview[data-buttons="brass"] .pv-btn { background:linear-gradient(180deg,#e2c074,#8a6a1f); color:#2a1c00; border-color:#e7cd8a; font-family:Georgia,serif; }
+  .preview[data-corners="sharp"] { --rad:3px; }
+  .preview[data-corners="rounded"] { --rad:10px; }
+  .preview[data-corners="pill"] { --rad:18px; }
+  .preview[data-density="cozy"] { --pad:13px; --gap:11px; }
+  .preview[data-density="compact"] { --pad:7px; --gap:6px; }
+
+  /* zone sheet */
+  #zoneSheet { position:fixed; left:50%; bottom:18px; transform:translateX(-50%) translateY(140%); width:min(560px,94vw); background:#12171e; border:1px solid var(--line); border-radius:14px; z-index:65; box-shadow:0 12px 40px #000a; transition:transform .18s; padding:14px 16px; }
+  #zoneSheet.open { transform:translateX(-50%) translateY(0); }
+  #zoneSheet .shead { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  #zoneSheet .shead h3 { margin:0; font-size:15px; flex:1; }
+  #zoneSheet .modes { display:flex; gap:8px; margin-bottom:12px; }
+  #zoneSheet .modes button { flex:1; }
+  #zoneSheet .modes button.like.on { background:#123528; border-color:var(--green); color:var(--green); }
+  #zoneSheet .modes button.avoid.on { background:#3a1414; border-color:var(--red); color:var(--red); }
+  #zoneSheet .albl { font-size:12px; color:var(--dim); margin-bottom:7px; }
+
+  /* compare modal */
+  #scrim { position:fixed; inset:0; background:#000a; z-index:58; opacity:0; pointer-events:none; transition:opacity .18s; }
+  #scrim.open { opacity:1; pointer-events:auto; }
+  #compareModal { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%) scale(.97); width:min(1200px,95vw); max-height:92vh; background:#10141a; border:1px solid var(--line); border-radius:14px; z-index:60; display:none; flex-direction:column; opacity:0; transition:opacity .18s,transform .18s; }
+  #compareModal.open { display:flex; opacity:1; transform:translate(-50%,-50%) scale(1); }
+  #compareModal .dhead { display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  #compareModal .dhead h2 { margin:0; font-size:15px; flex:1; }
+  #compareModal select { background:#1b222b; color:var(--txt); border:1px solid var(--line); border-radius:8px; padding:6px 10px; font-size:13px; }
+  .cmp-body { display:flex; gap:14px; padding:14px 16px; overflow:auto; }
+  .cmp-col { flex:1; min-width:0; }
+  .cmp-col .concept { margin:0; }
+
+  .viewctl { display:flex; align-items:center; gap:8px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; background:#1b222b; padding:7px 12px; font-size:13px; cursor:pointer; }
+  .seg button.on { background:var(--accent); color:var(--accent-ink); font-weight:600; }
+  #sizeRange { width:120px; accent-color:var(--accent); cursor:pointer; }
+  #sizeRange:disabled { opacity:.4; cursor:default; }
+  main#board[data-view="grid"] { display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--cardw,480px),1fr)); gap:18px; align-items:start; }
+  main#board[data-view="grid"] .concept { border-radius:12px; }
+  main#board[data-view="grid"] .chead { padding:9px 12px; gap:8px; }
+  main#board[data-view="grid"] .chead h2 { font-size:14px; }
+  main#board[data-view="grid"] .chead .dna { display:none; }
+  main#board[data-view="grid"] .note { padding:8px 12px; }
+  main#board[data-view="grid"] .note input { font-size:12px; padding:6px 10px; }
+  main#board[data-view="grid"] .love { font-size:11px; padding:5px 9px; }
+
+  #toast { position:fixed; left:50%; bottom:26px; transform:translateX(-50%); background:var(--green); color:#06281c; font-weight:600; padding:10px 18px; border-radius:10px; opacity:0; transition:opacity .2s; z-index:70; pointer-events:none; }
+  #toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>SWM Concept Picker</h1>
+  <span class="hint">Click a part to tag what you like (or avoid) and why. Style = app-wide look. Picks persist in this browser.</span>
+  <span class="sp"></span>
+  <div class="viewctl">
+    <div class="seg" id="viewSeg"><button data-v="list" class="on">List</button><button data-v="grid">Grid</button></div>
+    <input type="range" id="sizeRange" min="240" max="900" step="20" value="480" disabled title="Card size (grid only)">
+  </div>
+  <span id="count">0 picked</span>
+  <button id="labelsBtn">Show labels</button>
+  <button id="styleBtn">Style</button>
+  <button id="compareBtn">Compare</button>
+  <button id="summaryBtn" class="primary">My picks</button>
+</header>
+<main id="board"></main>
+
+<!-- style drawer -->
+<div class="drawer" id="styleDrawer">
+  <div class="dhead"><h2>App-wide style</h2><button data-close>Close</button></div>
+  <div class="dbody">
+    <div class="preview" id="preview" data-layout="sidebar" data-bg="gradient" data-buttons="gradient" data-corners="rounded" data-density="cozy" data-type="sans">
+      <div class="pv-nav"><span class="dot"></span><span class="nlabel">Home</span><span class="dot"></span><span class="nlabel">Browse</span><span class="dot"></span><span class="nlabel">Packs</span></div>
+      <div class="pv-main">
+        <div class="pv-hero"><div class="ht"><b>Europa Universalis IV</b><span>35 mods · 2 updates</span></div><button class="pv-btn">Apply &amp; Play</button></div>
+        <div class="pv-cards">
+          <div class="pv-card"><div class="ct">Pack · Trade Empire</div><div class="cs">12 mods · fits v1.37</div><button class="pv-btn">Apply</button></div>
+          <div class="pv-card"><div class="ct">Pack · Map Overhaul</div><div class="cs">6 mods · 1 conflict</div><button class="pv-btn">Apply</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="sgroup"><div class="lbl">Accent color</div><div class="swatches" id="accentRow"></div></div>
+    <div id="styleGroups"></div>
+  </div>
+  <div class="dfoot"><button id="styleReset" class="danger">Reset style</button></div>
+</div>
+
+<!-- picks drawer -->
+<div class="drawer" id="picksDrawer">
+  <div class="dhead"><h2>Your design brief</h2><button data-close>Close</button></div>
+  <div class="dbody"><div id="summary"></div></div>
+  <div class="dfoot">
+    <button id="copyBtn" class="primary">Copy brief</button>
+    <button id="dlBtn">Download .txt</button>
+    <button id="jsonBtn">Download .json</button>
+    <button id="resetBtn" class="danger">Reset picks</button>
+  </div>
+</div>
+
+<!-- compare modal -->
+<div id="scrim"></div>
+<div id="compareModal">
+  <div class="dhead"><h2>A/B compare</h2>
+    <select id="cmpSelA"></select><span style="color:var(--dim)">vs</span><select id="cmpSelB"></select>
+    <button data-close>Close</button>
+  </div>
+  <div class="cmp-body"><div class="cmp-col" id="cmpA"></div><div class="cmp-col" id="cmpB"></div></div>
+</div>
+
+<!-- zone sheet -->
+<div id="zoneSheet">
+  <div class="shead"><h3 id="sheetTitle">Zone</h3><button data-close>Done</button></div>
+  <div class="modes"><button class="like" id="sheetLike">Like</button><button class="avoid" id="sheetAvoid">Avoid</button></div>
+  <div class="albl">What do you like about it? (tap all that apply)</div>
+  <div class="chips" id="sheetAspects"></div>
+</div>
+
+<div id="toast"></div>
+<script>
+const CONCEPTS = [{"id":"01","title":"Store Shelves","dna":"AnkerGames DNA","img":"01-store-shelves.png","zones":[["Sidebar + installed games",0.5,8,15,72],["Global Workshop search",35,1,30,6],["Cinematic pack hero + Apply & Play",16.5,7,83,37],["Version-fit badge",18.5,29.5,8,5.5],["Pack card shelf",16.5,47,83,25],["Update shelf: stats + badges",16.5,75,83,24]]},{"id":"02","title":"Jump Back In","dna":"Modrinth DNA","img":"02-jump-back-in.png","zones":[["Minimal icon rail",0.5,1,4.5,98],["Game-running status pill",86,2,13,6],["Jump-back-in resume card",6,12,93,28],["Popular packs + stat chips",6,45,93,27],["Popular mods + fit badges",6,75,93,23]]},{"id":"03","title":"Instance Rail","dna":"Prism DNA","img":"03-instance-rail.png","zones":[["Top toolbar",0.5,6,79,9],["Pack tiles with game icons",0.5,16,79.5,30],["Right action rail",81,16,18.5,72],["Bottom status bar",0.5,92,99,7]]},{"id":"04","title":"Steam Native","dna":"Steam client DNA","img":"04-steam-native.png","zones":[["Steam-style top nav",0.5,0.5,99,6.5],["Games & packs sidebar",0.5,8,19.5,87],["Game hero + gradient button",20.5,7,79,33],["Recent packs shelf",20.5,40,79,25],["Workshop update rows",20.5,66,79,28]]},{"id":"05","title":"Mission Control","dna":"own idea — dashboard","img":"05-mission-control.png","zones":[["Icon + label nav rail",0.5,10,12.5,80],["Per-game conflict health rings",13.5,17,86,28],["Pack status table + Apply",13.5,46,62.5,45],["Activity feed + Apply-all",77,46,22.5,45]]},{"id":"06","title":"Command Deck","dna":"own idea — terminal","img":"06-command-deck.png","zones":[["Terminal side menu",1,8,18,80],["Packs as process table",20,12,79,45],["Live log panel",20,58,79,28],["Typed command prompt",1,88,98,11]]},{"id":"07","title":"War Room","dna":"own idea — Paradox flavor","img":"07-war-room.png","zones":[["Campaign banner game list",0.5,5,17.5,60],["Map + serif title atmosphere",20,2,60,18],["Briefing cards + wax seals",28,26,60,48],["Brass Apply & Play",40,75,25,12]]},{"id":"08","title":"Browse-first Hybrid","dna":"Modrinth × Anker × Nexus","img":"08-browse-hybrid.png","zones":[["Search + sort bar",23,0.5,76.5,6.5],["Faceted filter rail",0.5,8,21.5,91],["Featured pack strip",23,8,76.5,10],["Mod rows: Install + fit badges",23,19,76.5,75]]},{"id":"09","title":"Workbench","dna":"own idea — cozy desk","img":"09-workbench.png","zones":[["Leather tab navigation",33,4,66,9],["Cozy desk dressing",0.5,10,10.5,80],["Blueprint cards + stamps",11,22,77,55],["Tool rack actions",88.5,13,11,70],["Workbench status strip",11,82,77,8]]},{"id":"10","title":"SWM Evolved","dna":"current app, polished","img":"10-swm-evolved.png","zones":[["SWM nav rail + game chip",0.5,0.5,15,99],["Game switcher pills",16,3,65,8],["Continue card + patch chip",16,12,60,42],["Updates side panel",78,12,21.5,42],["Pack cards + status dots",16,55,60,40]]}];
+const KEY = 'swm-concept-picks-v2';
+const ASPECTS = ['Layout','Background','Buttons','Colors','Typography','Spacing','Icons','Navigation'];
+const ACCENTS = { cyan:{c:'#38bdf8',ink:'#06222f'}, green:{c:'#34d399',ink:'#06281c'}, violet:{c:'#a78bfa',ink:'#1e1033'}, amber:{c:'#fbbf24',ink:'#2a1c00'}, teal:{c:'#2dd4bf',ink:'#04231f'}, steam:{c:'#66c0f4',ink:'#0a1a26'} };
+const STYLE_GROUPS = [
+  {key:'layout',label:'Layout',opts:[['sidebar','Sidebar rail'],['topnav','Top nav'],['iconrail','Icon rail'],['hybrid','Hybrid']]},
+  {key:'background',label:'Background',opts:[['flat','Flat dark'],['gradient','Subtle gradient'],['textured','Textured'],['glow','Ambient glow']]},
+  {key:'buttons',label:'Button style',opts:[['flat','Flat'],['gradient','Gradient'],['outlined','Outlined'],['pill','Pill'],['brass','Tactile brass']]},
+  {key:'corners',label:'Corners',opts:[['sharp','Sharp'],['rounded','Rounded'],['pill','Pill']]},
+  {key:'density',label:'Density',opts:[['cozy','Cozy'],['compact','Compact']]},
+  {key:'type',label:'Typography',opts:[['sans','Clean sans'],['serif','Serif display'],['mono','Mono terminal']]},
+];
+const DEFAULT_STYLE = { layout:'sidebar', background:'gradient', buttons:'gradient', accent:'cyan', corners:'rounded', density:'cozy', type:'sans' };
+
+let state = { picks:{}, loved:{}, notes:{}, style:{...DEFAULT_STYLE}, compare:[null,null] };
+try { Object.assign(state, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch {}
+state.style = {...DEFAULT_STYLE, ...(state.style||{})};
+state.picks = state.picks||{}; state.loved = state.loved||{}; state.notes = state.notes||{};
+state.view = state.view==='grid' ? 'grid' : 'list';
+state.size = Number(state.size)||480;
+// migrate the older like-only board if present
+try {
+  const old = JSON.parse(localStorage.getItem('swm-concept-picks-v1') || 'null');
+  if (old && old.liked && !Object.keys(state.picks).length) {
+    for (const k in old.liked) if (old.liked[k]) state.picks[k] = {mode:'like',aspects:[]};
+    Object.assign(state.loved, old.loved||{}); Object.assign(state.notes, old.notes||{});
+  }
+} catch {}
+const save = () => localStorage.setItem(KEY, JSON.stringify(state));
+
+const zoneEls = {}, loveEls = {};
+const board = document.getElementById('board');
+function buildStage(c, interactive) {
+  const stage = document.createElement('div'); stage.className = 'stage';
+  const img = document.createElement('img'); img.src = c.img; img.alt = c.title; stage.appendChild(img);
+  c.zones.forEach((z, i) => {
+    const [name, x, y, w, h] = z;
+    const el = document.createElement('div'); el.className = 'zone';
+    el.style.left = x+'%'; el.style.top = y+'%'; el.style.width = w+'%'; el.style.height = h+'%';
+    el.style.zIndex = String(1000 - Math.min(999, Math.round(w*h)));
+    const tag = document.createElement('span'); tag.className='tag'; tag.textContent=name; el.appendChild(tag);
+    const asp = document.createElement('span'); asp.className='asp'; el.appendChild(asp);
+    const k = c.id+':'+i;
+    if (interactive) { zoneEls[k]=el; el.onclick = () => openSheet(c.id, i); }
+    else el.onclick = () => openSheet(c.id, i);
+    stage.appendChild(el);
+  });
+  return stage;
+}
+CONCEPTS.forEach(c => {
+  const sec = document.createElement('section'); sec.className='concept';
+  const head = document.createElement('div'); head.className='chead';
+  head.innerHTML = '<h2>'+c.id+' · '+c.title+'</h2><span class="dna">'+(c.dna||'')+'</span><span class="sp"></span>';
+  const love = document.createElement('button'); love.className='love'; loveEls[c.id]=love;
+  love.onclick = () => { state.loved[c.id]=!state.loved[c.id]; save(); refresh(); };
+  head.appendChild(love);
+  const note = document.createElement('div'); note.className='note';
+  const inp = document.createElement('input'); inp.placeholder='Optional note about this concept…'; inp.value=state.notes[c.id]||'';
+  inp.oninput = () => { state.notes[c.id]=inp.value; save(); refreshSummary(); };
+  note.appendChild(inp);
+  sec.append(head, buildStage(c, true), note);
+  board.appendChild(sec);
+});
+
+function refresh() {
+  let likes=0, avoids=0;
+  for (const k in zoneEls) {
+    const p = state.picks[k]; const el = zoneEls[k];
+    el.classList.toggle('liked', !!p && p.mode==='like');
+    el.classList.toggle('avoided', !!p && p.mode==='avoid');
+    const asp = el.querySelector('.asp');
+    asp.textContent = (p && p.aspects && p.aspects.length) ? p.aspects.join(' · ') : '';
+    asp.style.display = (p && p.aspects && p.aspects.length) ? '' : 'none';
+    if (p && p.mode==='like') likes++; if (p && p.mode==='avoid') avoids++;
+  }
+  for (const id in loveEls) {
+    const on = !!state.loved[id];
+    loveEls[id].classList.toggle('on', on);
+    loveEls[id].textContent = on ? 'Loved whole concept' : 'Love whole concept';
+    if (on) likes++;
+  }
+  document.getElementById('count').innerHTML = likes+' picked'+(avoids?' · <span class="av">'+avoids+' avoided</span>':'');
+  refreshSummary();
+  if (document.getElementById('compareModal').classList.contains('open')) renderCompare();
+  if (sheetSel) refreshSheet();
+}
+
+/* ---- zone sheet ---- */
+let sheetSel = null;
+const sheet = document.getElementById('zoneSheet');
+function openSheet(id, i) {
+  sheetSel = {id, i};
+  const c = CONCEPTS.find(x=>x.id===id);
+  document.getElementById('sheetTitle').textContent = c.id+' · '+c.zones[i][0];
+  refreshSheet(); sheet.classList.add('open');
+}
+function refreshSheet() {
+  if (!sheetSel) return;
+  const k = sheetSel.id+':'+sheetSel.i; const p = state.picks[k];
+  document.getElementById('sheetLike').classList.toggle('on', !!p && p.mode==='like');
+  document.getElementById('sheetAvoid').classList.toggle('on', !!p && p.mode==='avoid');
+  const box = document.getElementById('sheetAspects'); box.innerHTML='';
+  ASPECTS.forEach(a => {
+    const chip = document.createElement('button'); chip.className='chip'+((p&&p.aspects.includes(a))?' on':''); chip.textContent=a;
+    chip.onclick = () => {
+      let cur = state.picks[k] || {mode:'like',aspects:[]};
+      cur.aspects = cur.aspects.includes(a) ? cur.aspects.filter(x=>x!==a) : [...cur.aspects, a];
+      state.picks[k] = cur; save(); refresh();
+    };
+    box.appendChild(chip);
+  });
+}
+document.getElementById('sheetLike').onclick = () => setMode('like');
+document.getElementById('sheetAvoid').onclick = () => setMode('avoid');
+function setMode(mode) {
+  if (!sheetSel) return;
+  const k = sheetSel.id+':'+sheetSel.i; const p = state.picks[k];
+  if (p && p.mode===mode) delete state.picks[k];
+  else state.picks[k] = {mode, aspects:(p&&p.aspects)||[]};
+  save(); refresh();
+}
+
+/* ---- style panel ---- */
+const preview = document.getElementById('preview');
+function buildStylePanel() {
+  const ar = document.getElementById('accentRow'); ar.innerHTML='';
+  for (const name in ACCENTS) {
+    const sw = document.createElement('div'); sw.className='sw'; sw.style.background=ACCENTS[name].c; sw.style.color=ACCENTS[name].c; sw.title=name;
+    sw.onclick = () => { state.style.accent=name; save(); refreshStyle(); };
+    sw.dataset.accent=name; ar.appendChild(sw);
+  }
+  const sg = document.getElementById('styleGroups'); sg.innerHTML='';
+  STYLE_GROUPS.forEach(g => {
+    const wrap = document.createElement('div'); wrap.className='sgroup';
+    wrap.innerHTML = '<div class="lbl">'+g.label+'</div>';
+    const chips = document.createElement('div'); chips.className='chips';
+    g.opts.forEach(([val,label]) => {
+      const chip = document.createElement('button'); chip.className='chip'; chip.textContent=label; chip.dataset.group=g.key; chip.dataset.val=val;
+      chip.onclick = () => { state.style[g.key]=val; save(); refreshStyle(); };
+      chips.appendChild(chip);
+    });
+    wrap.appendChild(chips); sg.appendChild(wrap);
+  });
+}
+function refreshStyle() {
+  const s = state.style;
+  preview.dataset.layout=s.layout; preview.dataset.bg=s.background; preview.dataset.buttons=s.buttons;
+  preview.dataset.corners=s.corners; preview.dataset.density=s.density; preview.dataset.type=s.type;
+  const ac = ACCENTS[s.accent]||ACCENTS.cyan;
+  preview.style.setProperty('--ac',ac.c); preview.style.setProperty('--acink',ac.ink);
+  preview.style.setProperty('--acsoft',ac.c+'2e'); preview.style.setProperty('--acglow',ac.c+'55');
+  document.querySelectorAll('#accentRow .sw').forEach(sw => sw.classList.toggle('on', sw.dataset.accent===s.accent));
+  document.querySelectorAll('#styleGroups .chip').forEach(ch => ch.classList.toggle('on', state.style[ch.dataset.group]===ch.dataset.val));
+  refreshSummary();
+}
+document.getElementById('styleReset').onclick = () => { state.style={...DEFAULT_STYLE}; save(); refreshStyle(); };
+
+/* ---- compare ---- */
+const cmpA = document.getElementById('cmpSelA'), cmpB = document.getElementById('cmpSelB');
+CONCEPTS.forEach(c => { cmpA.add(new Option(c.id+' · '+c.title, c.id)); cmpB.add(new Option(c.id+' · '+c.title, c.id)); });
+cmpA.onchange = () => { state.compare[0]=cmpA.value; save(); renderCompare(); };
+cmpB.onchange = () => { state.compare[1]=cmpB.value; save(); renderCompare(); };
+function renderCompare() {
+  const a = state.compare[0]||CONCEPTS[0].id, b = state.compare[1]||(CONCEPTS[1]||CONCEPTS[0]).id;
+  cmpA.value=a; cmpB.value=b;
+  const ca = CONCEPTS.find(x=>x.id===a), cb = CONCEPTS.find(x=>x.id===b);
+  const colA = document.getElementById('cmpA'), colB = document.getElementById('cmpB');
+  colA.innerHTML=''; colB.innerHTML='';
+  [ [ca,colA], [cb,colB] ].forEach(([c,col]) => {
+    if (!c) return;
+    const sec = document.createElement('section'); sec.className='concept';
+    const head = document.createElement('div'); head.className='chead'; head.innerHTML='<h2>'+c.id+' · '+c.title+'</h2>';
+    sec.append(head, buildStage(c, false)); col.appendChild(sec);
+  });
+  // reflect current picks on the compare stages
+  colA.querySelectorAll('.zone').forEach((el,i)=>paintCompareZone(el,a,i));
+  colB.querySelectorAll('.zone').forEach((el,i)=>paintCompareZone(el,b,i));
+}
+function paintCompareZone(el,id,i){
+  const p=state.picks[id+':'+i];
+  el.classList.toggle('liked',!!p&&p.mode==='like'); el.classList.toggle('avoided',!!p&&p.mode==='avoid');
+  const asp=el.querySelector('.asp'); asp.textContent=(p&&p.aspects&&p.aspects.length)?p.aspects.join(' · '):''; asp.style.display=(p&&p.aspects&&p.aspects.length)?'':'none';
+}
+
+/* ---- export ---- */
+function styleLines() {
+  const s=state.style; const find=(g,v)=>g.opts.find(o=>o[0]===v);
+  return [
+    'Layout: '+find(STYLE_GROUPS[0],s.layout)[1],
+    'Background: '+find(STYLE_GROUPS[1],s.background)[1],
+    'Buttons: '+find(STYLE_GROUPS[2],s.buttons)[1],
+    'Accent: '+s.accent,
+    'Corners: '+find(STYLE_GROUPS[3],s.corners)[1],
+    'Density: '+find(STYLE_GROUPS[4],s.density)[1],
+    'Type: '+find(STYLE_GROUPS[5],s.type)[1],
+  ];
+}
+function synthesis() {
+  const byAspect={};
+  CONCEPTS.forEach(c=>c.zones.forEach((z,i)=>{const p=state.picks[c.id+':'+i];
+    if(p&&p.mode==='like')p.aspects.forEach(a=>{byAspect[a]=byAspect[a]||{};byAspect[a][c.id]=(byAspect[a][c.id]||0)+1;});}));
+  const lines=[];
+  ASPECTS.forEach(a=>{ if(!byAspect[a])return; const best=Object.entries(byAspect[a]).sort((x,y)=>y[1]-x[1])[0][0];
+    const c=CONCEPTS.find(x=>x.id===best); lines.push(a+' → '+best+' '+c.title); });
+  return lines;
+}
+function briefText() {
+  const L=['SWM design brief','','GLOBAL STYLE',...styleLines().map(x=>'  '+x)];
+  const syn=synthesis(); if(syn.length){L.push('','SYNTHESIS (best source per aspect)',...syn.map(x=>'  '+x));}
+  L.push('','CONCEPT PICKS');
+  let any=false;
+  CONCEPTS.forEach(c=>{
+    const rows=[];
+    if(state.loved[c.id])rows.push('  WHOLE CONCEPT loved');
+    c.zones.forEach((z,i)=>{const p=state.picks[c.id+':'+i]; if(!p)return;
+      rows.push('  ['+(p.mode==='like'?'LIKE':'AVOID')+'] '+z[0]+(p.aspects.length?' ('+p.aspects.join(', ')+')':''));});
+    if(state.notes[c.id]&&state.notes[c.id].trim())rows.push('  note: '+state.notes[c.id].trim());
+    if(rows.length){any=true;L.push(c.id+' '+c.title,...rows);}
+  });
+  if(!any)L.push('  (nothing picked yet)');
+  return L.join('\n');
+}
+function briefJSON() {
+  return JSON.stringify({ style:state.style, loved:state.loved, notes:state.notes,
+    picks:Object.entries(state.picks).map(([k,p])=>{const [id,i]=k.split(':');const c=CONCEPTS.find(x=>x.id===id);
+      return {concept:id,zone:c?c.zones[+i][0]:k,mode:p.mode,aspects:p.aspects};}),
+    synthesis:synthesis() }, null, 2);
+}
+function refreshSummary(){ document.getElementById('summary').textContent = briefText(); }
+
+/* ---- drawers / modal plumbing ---- */
+function closeAll(){ document.querySelectorAll('.drawer.open').forEach(d=>d.classList.remove('open'));
+  document.getElementById('compareModal').classList.remove('open'); document.getElementById('scrim').classList.remove('open'); }
+function openDrawer(id){ closeAll(); document.getElementById(id).classList.add('open'); }
+document.getElementById('styleBtn').onclick = ()=>{ refreshStyle(); openDrawer('styleDrawer'); };
+document.getElementById('summaryBtn').onclick = ()=>{ refreshSummary(); openDrawer('picksDrawer'); };
+document.getElementById('compareBtn').onclick = ()=>{ closeAll(); renderCompare();
+  document.getElementById('compareModal').classList.add('open'); document.getElementById('scrim').classList.add('open'); };
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>{ closeAll(); sheet.classList.remove('open'); sheetSel=null; });
+document.getElementById('scrim').onclick = closeAll;
+document.getElementById('labelsBtn').onclick = e=>{ document.body.classList.toggle('labels');
+  e.target.textContent = document.body.classList.contains('labels')?'Hide labels':'Show labels'; };
+
+const toast=document.getElementById('toast');
+function showToast(m){ toast.textContent=m; toast.classList.add('show'); setTimeout(()=>toast.classList.remove('show'),1800); }
+async function copyText(txt){ try{ await navigator.clipboard.writeText(txt); }catch{ const ta=document.createElement('textarea'); ta.value=txt; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); } }
+document.getElementById('copyBtn').onclick = async ()=>{ await copyText(briefText()); showToast('Copied — paste it to Qoder'); };
+function download(name,txt,type){ const b=new Blob([txt],{type}); const a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download=name; a.click(); URL.revokeObjectURL(a.href); }
+document.getElementById('dlBtn').onclick = ()=>download('swm-design-brief.txt',briefText(),'text/plain');
+document.getElementById('jsonBtn').onclick = ()=>download('swm-design-brief.json',briefJSON(),'application/json');
+document.getElementById('resetBtn').onclick = ()=>{ if(!confirm('Clear all picks, loves and notes? (style is kept)'))return;
+  state.picks={}; state.loved={}; state.notes={}; save();
+  document.querySelectorAll('.note input').forEach(el=>el.value=''); refresh(); };
+
+/* ---- view (list / grid) ---- */
+function applyView() {
+  board.dataset.view = state.view;
+  board.style.setProperty('--cardw', state.size + 'px');
+  document.querySelectorAll('#viewSeg button').forEach(b => b.classList.toggle('on', b.dataset.v === state.view));
+  document.getElementById('sizeRange').disabled = state.view !== 'grid';
+}
+document.querySelectorAll('#viewSeg button').forEach(b => b.onclick = () => { state.view = b.dataset.v; save(); applyView(); });
+document.getElementById('sizeRange').oninput = e => { state.size = +e.target.value; save(); applyView(); };
+
+buildStylePanel(); document.getElementById('sizeRange').value = state.size; refreshStyle(); applyView(); refresh();
+</script>
+</body>
+</html>
