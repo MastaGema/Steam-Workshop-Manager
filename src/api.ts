@@ -223,6 +223,40 @@ export function createApi(core: Core, token: string) {
       const { familyFor } = await import('./family.ts');
       return json(res, 200, familyFor(core.store, decodeURIComponent(seg[2])));
     }
+
+    // Community notes (library-wide, quick-text parsed in core)
+    if (path === '/api/notes' && req.method === 'GET') {
+      return json(res, 200, core.listNotes(url.searchParams.get('mod') || undefined));
+    }
+    if (path === '/api/notes' && req.method === 'POST') {
+      if (!body.modId || !String(body.text ?? '').trim()) return json(res, 400, { error: 'modId and text required' });
+      return json(res, 200, core.addNote({ modId: String(body.modId), text: String(body.text), kind: body.kind, targetId: body.targetId }));
+    }
+    if (seg[1] === 'notes' && seg[2] && req.method === 'DELETE') {
+      return json(res, 200, { ok: core.removeNote(decodeURIComponent(seg[2])) });
+    }
+
+    // Successor candidates for a flagged mod (hits the Workshop, so it may take seconds)
+    if (seg[1] === 'mods' && seg[2] && seg[3] === 'successors' && req.method === 'GET') {
+      try { return json(res, 200, await core.successorCandidates(seg[2])); }
+      catch (e: any) { return json(res, 502, { error: e?.message ?? String(e) }); }
+    }
+
+    // Save profiles: save name -> pack
+    if (path === '/api/saves' && req.method === 'GET') {
+      const appid = Number(url.searchParams.get('appid')) || 529340;
+      return json(res, 200, { appid, saves: core.profilesFor(appid) });
+    }
+    if (path === '/api/saves' && req.method === 'POST') {
+      if (!body.save || !body.pack_id) return json(res, 400, { error: 'save and pack_id required' });
+      core.assignSave(String(body.save), Number(body.pack_id), body.note ? String(body.note) : undefined);
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/saves' && req.method === 'DELETE') {
+      const name = url.searchParams.get('save');
+      if (!name) return json(res, 400, { error: 'save query param required' });
+      return json(res, 200, { ok: core.unassignSave(name) });
+    }
     if (path === '/api/cache/prune' && req.method === 'POST') {
       const r = core.pruneCache();
       return json(res, 200, { ...r, freedMb: Math.round(r.freedBytes / 1048576 * 10) / 10 });

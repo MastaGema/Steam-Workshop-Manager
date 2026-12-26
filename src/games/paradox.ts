@@ -27,6 +27,7 @@ export const GAMES: Game[] = [
   { key: 'eu5', appid: 3450310, name: 'Europa Universalis V', docsFolder: 'Europa Universalis V', procs: ['eu5.exe'], playsetsFile: 'playsets.json' },
   { key: 'hoi4', appid: 394360, name: 'Hearts of Iron IV', docsFolder: 'Hearts of Iron IV', procs: ['hoi4.exe', 'hoi4_x64.exe'], dlcLoadFile: 'dlc_load.json' },
   { key: 'eu4', appid: 236850, name: 'Europa Universalis IV', docsFolder: 'Europa Universalis IV', procs: ['eu4.exe', 'eu4_x64.exe'], dlcLoadFile: 'dlc_load.json' },
+  { key: 'stellaris', appid: 281990, name: 'Stellaris', docsFolder: 'Stellaris', procs: ['stellaris.exe', 'stellaris_x64.exe'], dlcLoadFile: 'dlc_load.json' },
 ];
 
 export function gameForAppid(appid: number): Game | null {

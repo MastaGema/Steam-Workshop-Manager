@@ -9,12 +9,16 @@ import type { Game } from './games/paradox.ts';
 import { installMod, findModRoot, extractArchive, dirSize } from './download/install.ts';
 import { mineDeps, topoOrder } from './order.ts';
 import { detectRedundant } from './redundancy.ts';
+import { JsonNotesStore, notesToConflictHints, notesToOrderEdges, parseQuickNote, type ModNote } from './notes.ts';
+import { profileSummary, SaveAssignments } from './profiles.ts';
 import { downloadResumable } from './download/http.ts';
 import type { Queue } from './download/queue.ts';
 
 export class Core {
   store: Store;
   queue: Queue | null = null;
+  private _notes: JsonNotesStore | null = null;
+  private _saves: SaveAssignments | null = null;
   constructor(store: Store) { this.store = store; }
 
   /** Paste a Workshop URL (mod, collection, swm://) — the universal zero-install import path. */
@@ -215,7 +219,7 @@ export class Core {
         }
       }
     }
-    const { order, cycles } = topoOrder(current, edges);
+    const { order, cycles } = topoOrder(current, edges.concat(notesToOrderEdges(this.notesStore().list()).filter(e => inPack.has(e.from) && inPack.has(e.to))));
     const moved = order
       .map((id, to) => ({ id, title: this.store.getMod(id)?.title ?? id, from: current.indexOf(id), to }))
       .filter(x => x.from !== x.to);
@@ -253,7 +257,8 @@ export class Core {
     }
     const { auditPackConflicts } = await import('./conflicts.ts');
     const conflicts = await auditPackConflicts(targets);
-    return { redundancy: this.redundancy(packId), conflicts, scanned: targets.length };
+    const ids = new Set(mods.map(m => m.mod_id));
+    return { redundancy: this.redundancy(packId), conflicts, scanned: targets.length, noteHints: notesToConflictHints(this.notesStore().list(), id => ids.has(id)) };
   }
 
   /** Read real Victoria 3 crash artifacts and attribute suspect files to pack mods. */
@@ -306,6 +311,61 @@ export class Core {
     for (const g of GAMES) out[g.key] = gameStatus(this.store, g);
     return out;
   }
+
+  // --- community notes ---------------------------------------------------------
+
+  notesStore(): JsonNotesStore {
+    return (this._notes ??= new JsonNotesStore(join(paths.root(), 'notes.json')));
+  }
+
+  listNotes(modId?: string): ModNote[] { return this.notesStore().list(modId); }
+
+  /** "load after X" / "breaks with X" quick text is parsed against library titles. */
+  addNote(input: { modId: string; text: string; kind?: string; targetId?: string }): ModNote {
+    const known = this.store.listMods().map(m => ({ id: m.id, title: m.title }));
+    const q = parseQuickNote(input.text, known);
+    const kind: ModNote['kind'] = (['load_after', 'breaks_with', 'works_with', 'info'] as string[]).includes(input.kind ?? '') ? input.kind as ModNote['kind'] : q.kind;
+    const targetId = input.targetId || q.targetId;
+    return this.notesStore().put({
+      modId: input.modId, kind,
+      text: q.rest || input.text.trim(),
+      ...(targetId ? { targetId } : {}),
+    });
+  }
+
+  removeNote(nid: string): boolean { return this.notesStore().remove('', nid); }
+
+  // --- successor finder ---------------------------------------------------------
+
+  async successorCandidates(modId: string) {
+    const row = this.store.getMod(modId);
+    if (!row) throw new Error('No such mod in the library');
+    let raw: any = null;
+    try { raw = JSON.parse(row.raw ?? 'null'); } catch { /* no raw */ }
+    const game = gameForAppid(row.appid);
+    const gameVersion = (game && this.store.setting(`${game.key}.version`)) || undefined;
+    const { findSuccessors } = await import('./successors.ts');
+    const candidates = await findSuccessors(
+      { id: row.id, title: row.title, appid: row.appid, author: raw?.author, description: raw?.description },
+      { gameVersion }
+    );
+    return { candidates, gameVersion: gameVersion ?? null };
+  }
+
+  // --- save profiles -------------------------------------------------------------
+
+  savesStore(): SaveAssignments {
+    return (this._saves ??= new SaveAssignments(join(paths.root(), 'saves.json')));
+  }
+
+  profilesFor(appid: number) {
+    const game = gameForAppid(appid);
+    if (!game) throw new Error(`No save-game integration for appid ${appid} yet`);
+    return profileSummary(this.store, game, this.store.listPacks(), this.savesStore());
+  }
+
+  assignSave(save: string, packId: number, note?: string): void { this.savesStore().set(save, packId, note); }
+  unassignSave(save: string): boolean { return this.savesStore().delete(save); }
 
   /** Sweep the cache: stale version copies, staging leftovers, dirs of mods no longer in the library. */
   pruneCache(): { removedDirs: number; freedBytes: number } {

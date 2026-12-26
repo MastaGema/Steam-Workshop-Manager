@@ -12,6 +12,7 @@ const api = async (path, opts = {}) => {
 const $ = sel => document.querySelector(sel);
 const fmtDate = ts => ts ? new Date(ts * 1000).toLocaleDateString() : '—';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const GAME_NAMES = { 529340: 'Victoria 3', 3450310: 'Europa Universalis V', 394360: 'Hearts of Iron IV', 236850: 'Europa Universalis IV', 281990: 'Stellaris' };
 
 let toastTimer;
 function toast(msg, bad) {
@@ -71,7 +72,9 @@ async function openPack(id) {
   $('#pack-order').hidden = true;
   $('#pack-deep').hidden = true;
   $('#pack-crash').hidden = true;
+  $('#pack-notes').hidden = true;
   $('#pack-name').textContent = detail.pack.name;
+  $('#pack-apply').textContent = 'Apply to ' + (GAME_NAMES[detail.pack.appid] ?? 'the game');
   $('#pack-mods').innerHTML = detail.mods.map((m, i) => `
     <li data-mod="${esc(m.mod_id)}">
       <div class="mod-line">
@@ -84,6 +87,7 @@ async function openPack(id) {
         <button data-up title="Move up">↑</button><button data-down title="Move down">↓</button>
         <button data-pin title="Freeze this mod at the current Workshop version">${m.pinned_version ? 'unpin' : 'pin ' + fmtDate(m.time_updated)}</button>
         <button data-note title="Edit note">note</button>
+        <button data-qn title="Community note: &quot;load after X&quot; / &quot;breaks with X&quot;">✎</button>
         <button class="danger" data-rm>remove</button>
       </div>
     </li>`).join('') || '<li class="empty">Empty pack — add mods from the paste bar or the Library.</li>';
@@ -95,6 +99,7 @@ function showView(v) {
   $('#view-library').hidden = v !== 'library';
   $('#view-pack').hidden = v !== 'pack';
   $('#view-browse').hidden = v !== 'browse';
+  $('#view-saves').hidden = v !== 'saves';
   $('#view-settings').hidden = v !== 'settings';
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === v || (v === 'pack' && b.dataset.tab === 'packs')));
 }
@@ -106,6 +111,7 @@ $('#tabs').addEventListener('click', e => {
   if (!tab) return;
   if (tab === 'packs') { refreshLists().then(renderPacks); showView('packs'); }
   else if (tab === 'browse') { showView('browse'); if (!brItems.length) browseRun(); }
+  else if (tab === 'saves') { refreshLists().then(loadSaves); showView('saves'); }
   else if (tab === 'settings') { showView('settings'); loadSettings(); }
   else { $('#lib-family').hidden = true; refreshLists().then(renderLibrary); showView('library'); }
 });
@@ -136,7 +142,7 @@ $('#pastebar').addEventListener('submit', async e => {
 
 $('#new-pack').onclick = async () => {
   const name = prompt('Pack name:'); if (!name) return;
-  const appid = Number(prompt('Game appid — Victoria 3 = 529340, Europa Universalis V = 3450310:', '529340')); if (!appid) return;
+  const appid = Number(prompt('Game appid — V3 529340, EU5 3450310, HOI4 394360, EU4 236850, Stellaris 281990:', '529340')); if (!appid) return;
   try { const p = await api('/packs', { method: 'POST', body: JSON.stringify({ name, appid }) }); await refreshLists(); openPack(p.id); }
   catch (e) { toast(e.message, true); }
 };
@@ -208,7 +214,7 @@ $('#pack-audit-btn').onclick = async () => {
     box.innerHTML = `<div class="au-head">${head}</div>` + r.items.map(i => `
       <div class="au-row ${i.status}">
         <span class="au-icon">${AUDIT_ICON[i.status]}</span>
-        <div><b>${esc(i.title)}</b><div class="au-reasons">${i.reasons.map(esc).join(' · ')}</div></div>
+        <div><b>${esc(i.title)}</b><div class="au-reasons">${i.reasons.map(esc).join(' · ')}${i.status !== 'ok' && /^\d+$/.test(i.id) ? ` · <button class="ghost" data-succ="${esc(i.id)}">find successor</button>` : ''}</div></div>
       </div>`).join('');
   } catch (e) { toast(e.message, true); }
   btn.disabled = false; btn.textContent = 'Audit';
@@ -238,10 +244,13 @@ $('#pack-deep-btn').onclick = async () => {
         <div><b>${esc(titleOf(c.a))}</b> vs <b>${esc(titleOf(c.b))}</b>
         <div class="au-reasons">${parts.join(' · ') || 'no overlapping files'}</div></div></div>`);
     }
+    for (const h of (r.noteHints ?? [])) {
+      rows.push(`<div class="au-row problem"><span class="au-icon">✗</span><div><b>${esc(titleOf(h.a))}</b> vs <b>${esc(titleOf(h.b))}</b><div class="au-reasons">${esc(h.why)}</div></div></div>`);
+    }
     if (!r.scanned) rows.push('<div class="au-row ok"><span class="au-icon">ℹ</span><div>No downloaded mod folders for this pack yet — download it first, then deep scan compares real files.</div></div>');
     else if (!rows.length) rows.push('<div class="au-row ok"><span class="au-icon">✓</span><div>Nothing overlapping — the mods in this pack look independent.</div></div>');
     box.hidden = false;
-    box.innerHTML = `<div class="au-head">Deep scan — ${r.scanned} downloaded mod folder(s) compared${r.redundancy.length ? `, ${r.redundancy.length} redundancy group(s)` : ''}${r.conflicts.length ? `, ${r.conflicts.length} overlap(s)` : ''}</div>` + rows.join('');
+    box.innerHTML = `<div class="au-head">Deep scan — ${r.scanned} downloaded mod folder(s) compared${r.redundancy.length ? `, ${r.redundancy.length} redundancy group(s)` : ''}${r.conflicts.length ? `, ${r.conflicts.length} overlap(s)` : ''}${(r.noteHints ?? []).length ? `, ${(r.noteHints ?? []).length} note-based break(s)` : ''}</div>` + rows.join('');
   } catch (e) { toast(e.message, true); }
   btn.disabled = false; btn.textContent = 'Deep scan';
 };
@@ -272,6 +281,87 @@ $('#pack-crash-btn').onclick = async () => {
   } catch (e) { toast(e.message, true); }
   btn.disabled = false; btn.textContent = 'Crash hunt';
 };
+
+// ---- community notes ----
+
+async function loadPackNotes() {
+  if (!currentPack) return;
+  const ids = new Set(currentPack.mods.map(m => m.mod_id));
+  const notes = (await api('/notes')).filter(n => ids.has(n.modId) || ids.has(n.targetId));
+  const titleOf = id => currentPack?.mods.find(m => m.mod_id === id)?.title ?? mods.find(m => m.id === id)?.title ?? id;
+  const KIND = { load_after: ['⬇', 'ok'], breaks_with: ['✗', 'problem'], works_with: ['⚠', 'warn'], info: ['ℹ', 'warn'] };
+  const rows = notes.map(n => {
+    const [ic, cls] = KIND[n.kind] ?? ['ℹ', 'warn'];
+    return `<div class="au-row ${cls}"><span class="au-icon">${ic}</span><div><b>${esc(titleOf(n.modId))}</b>${n.targetId ? ` ⇄ <b>${esc(titleOf(n.targetId))}</b>` : ''}<div class="au-reasons">${esc(n.text)} <span class="dim">· ${esc(n.kind)} · ${esc(n.author)}</span> <button class="ghost" data-delnote="${esc(n.nid)}">×</button></div></div></div>`;
+  });
+  if (!rows.length) rows.push('<div class="au-row ok"><span class="au-icon">ℹ</span><div>No notes on these mods yet — press ✎ on a mod row. "load after ..." feeds Auto-order, "breaks with ..." feeds Deep scan.</div></div>');
+  const box = $('#pack-notes');
+  box.hidden = false;
+  box.innerHTML = `<div class="au-head">Mod notes — ${notes.length} note(s) touching this pack</div>` + rows.join('');
+}
+$('#pack-notes-btn').onclick = async () => {
+  const box = $('#pack-notes');
+  if (!box.hidden) { box.hidden = true; return; }
+  try { await loadPackNotes(); } catch (e) { toast(e.message, true); }
+};
+$('#pack-notes').addEventListener('click', async e => {
+  const b = e.target.closest('[data-delnote]');
+  if (!b) return;
+  try { await api('/notes/' + b.dataset.delnote, { method: 'DELETE' }); await loadPackNotes(); }
+  catch (err) { toast(err.message, true); }
+});
+
+// ---- successor finder (from audit rows) ----
+
+$('#pack-audit').addEventListener('click', async e => {
+  const b = e.target.closest('[data-succ]');
+  if (!b || b.disabled) return;
+  b.disabled = true; b.textContent = 'Searching…';
+  try {
+    const r = await api('/mods/' + b.dataset.succ + '/successors');
+    const rows = r.candidates.length
+      ? r.candidates.map(c => `<div class="au-row ok"><span class="au-icon">→</span><div><b>${esc(c.title)}</b> <span class="dim">score ${c.score}</span><div class="au-reasons">${c.reasons.map(esc).join(' · ')} — <a class="ghost-link" target="_blank" href="https://steamcommunity.com/sharedfiles/filedetails/?id=${esc(c.id)}">open on Steam</a></div></div></div>`).join('')
+      : '<div class="au-row warn"><span class="au-icon">⚠</span><div>No convincing successor found — try a Workshop search in the Browse tab.</div></div>';
+    b.closest('.au-row').insertAdjacentHTML('afterend', `<div class="au-head">Successor candidates${r.gameVersion ? ` (vs game ${esc(r.gameVersion)})` : ''}:</div>` + rows);
+    b.textContent = 'searched';
+  } catch (err) { toast(err.message, true); b.disabled = false; b.textContent = 'find successor'; }
+});
+
+// ---- save profiles tab ----
+
+async function loadSaves() {
+  const tbody = $('#sv-table tbody');
+  try {
+    const r = await api('/saves?appid=' + $('#sv-game').value);
+    tbody.innerHTML = r.saves.map(s => `
+      <tr data-save="${esc(s.save)}">
+        <td>${esc(s.save)}</td>
+        <td>${fmtDate(Math.floor(s.mtime / 1000))}</td>
+        <td>${s.pack?.name ? esc(s.pack.name) : s.assignment ? 'pack #' + s.assignment.packId : s.match ? `<span class="dim">guess: ${esc(s.match.name)} (${Math.round(s.match.score * 100)}%)</span>` : '<span class="dim">—</span>'}</td>
+        <td class="row-actions">
+          <select class="sv-assign"><option value="">assign pack…</option>${packs.map(p => `<option value="${p.id}"${s.assignment?.packId === p.id ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+          ${s.assignment ? '<button class="danger ghost" data-unassign>clear</button>' : ''}
+        </td>
+      </tr>`).join('') || '<tr><td colspan="4" class="empty">No save files found for this game — set its documents folder in Settings if it keeps saves elsewhere.</td></tr>';
+  } catch (e) { toast(e.message, true); }
+}
+$('#sv-game').onchange = loadSaves;
+$('#sv-refresh').onclick = loadSaves;
+$('#sv-table').addEventListener('change', async e => {
+  const sel = e.target.closest('.sv-assign');
+  if (!sel?.value) return;
+  try {
+    await api('/saves', { method: 'POST', body: JSON.stringify({ save: sel.closest('tr').dataset.save, pack_id: Number(sel.value) }) });
+    toast('Save linked to pack'); await loadSaves();
+  } catch (err) { toast(err.message, true); }
+});
+$('#sv-table').addEventListener('click', async e => {
+  if (!e.target.closest('[data-unassign]')) return;
+  try {
+    await api('/saves?save=' + encodeURIComponent(e.target.closest('tr').dataset.save), { method: 'DELETE' });
+    await loadSaves();
+  } catch (err) { toast(err.message, true); }
+});
 
 $('#pack-order-btn').onclick = async () => {
   if (!currentPack) return;
@@ -348,6 +438,15 @@ $('#pack-mods').addEventListener('click', async e => {
       const cur = currentPack.mods.find(m => m.mod_id === id);
       const note = prompt('Pack note for this mod:', cur?.note ?? '');
       if (note !== null) await api(`/packs/${currentPack.pack.id}/mods/${id}`, { method: 'PATCH', body: JSON.stringify({ note }) });
+    } else if (btn.dataset.qn) {
+      const cur = currentPack.mods.find(m => m.mod_id === id);
+      const text = prompt(`Note for "${cur?.title ?? id}" — e.g. "load after Some Mod" or "breaks with Other Mod":`, '');
+      if (text && text.trim()) {
+        const n = await api('/notes', { method: 'POST', body: JSON.stringify({ modId: id, text: text.trim() }) });
+        toast(`Saved ${n.kind.replace('_', ' ')} note${n.targetId ? ' (linked to a mod)' : ''}`);
+        await openPack(currentPack.pack.id); await refreshLists(); await loadPackNotes();
+        return;
+      }
     } else return;
     await openPack(currentPack.pack.id); await refreshLists();
   } catch (err) { toast(err.message, true); }
